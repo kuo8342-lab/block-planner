@@ -2526,7 +2526,7 @@ if (!SKINS.some(s => s.id === skin)) skin = 'default';
 const fx = { bg: document.getElementById('fxBg'), top: document.getElementById('fxTop'), parts: [], confetti: [], raf: 0, w: 0, h: 0, dpr: 1, t: 0 };
 function sizeFx() {
   fx.dpr = Math.min(2, window.devicePixelRatio || 1); fx.w = window.innerWidth; fx.h = window.innerHeight;
-  for (const c of [fx.bg, fx.top]) { c.width = fx.w * fx.dpr; c.height = fx.h * fx.dpr; c.style.width = fx.w + 'px'; c.style.height = fx.h + 'px'; c.getContext('2d').setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0); }
+  for (const c of [fx.bg, fx.top]) { c.width = Math.round(fx.w * fx.dpr); c.height = Math.round(fx.h * fx.dpr); c.style.width = fx.w + 'px'; c.style.height = fx.h + 'px'; c.getContext('2d').setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0); }
 }
 const rnd = (a, b) => a + Math.random() * (b - a);
 function seedParticles() {
@@ -2602,6 +2602,11 @@ function fxLoop() {
   fx.raf = 0;
   if (document.hidden) return;
   fx.t++;
+  /* the browser can reset a canvas (sleep/wake, GPU restart) or the screen scale can change without a resize: then drawing
+     lands at the wrong scale and the edge never gets cleared (trails of petals/confetti). Re-check size and scale every frame. */
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (dpr !== fx.dpr || fx.bg.width !== Math.round(fx.w * dpr) || fx.top.width !== Math.round(fx.w * dpr) || fx.w !== window.innerWidth || fx.h !== window.innerHeight) { sizeFx(); seedParticles(); }
+  for (const c of [fx.bg, fx.top]) c.getContext('2d').setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
   const animBg = fxOn && fx.parts.length;
   if (animBg) drawBg(fx.bg.getContext('2d'));
   if (fx.confetti.length) drawConfetti(fx.top.getContext('2d'));
@@ -2609,6 +2614,7 @@ function fxLoop() {
   if (animBg || fx.confetti.length) fx.raf = requestAnimationFrame(fxLoop);
 }
 function kickFx() { if (!fx.raf) fx.raf = requestAnimationFrame(fxLoop); }
+for (const c of [fx.bg, fx.top]) c?.addEventListener('contextrestored', () => { sizeFx(); fx.topDirty = true; kickFx(); });
 function burst(x, y) {
   if (!fxOn) return;
   const cols = ['#ff6b8b', '#ffd166', '#06d6a0', '#4cc9f0', '#9b5de5', '#f15bb5'];
