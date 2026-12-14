@@ -35,7 +35,7 @@
     if (skip) { skip.disabled = paused; skip.title = paused ? (en() ? 'Resume before skipping the break' : '請先繼續計時，再略過休息') : ''; }
     if (!paused) return;
     const brk = focus.phase === 'break', split = focus.mode !== 'single';
-    const rounds = split ? Math.ceil(focus.total / focus.work) : 1;
+    const rounds = focus.plan ? focus.plan.length : split ? Math.ceil(focus.total / focus.work) : 1;
     const workMs = focusWorkMs(focus), doneMin = Math.floor(workMs / 60000), totalMin = Math.round(focus.total / 60000);
     el('fLbl').textContent = en() ? (brk ? 'Break paused' : 'Focus paused') : (brk ? '休息已暫停' : '專注已暫停');
     el('fRound').textContent = en()

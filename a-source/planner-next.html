@@ -2306,7 +2306,26 @@ function pomoPrefs() {
   const brk = Math.min(60, Math.max(1, Number(prefGet('planner-pomo-break', '10')) || 10));
   return { mode: prefGet('planner-pomo-mode', 'split') === 'single' ? 'single' : 'split', work, brk };
 }
-function focusSegLen(f) { return Math.min(f.mode === 'single' ? f.total : f.work, f.total - f.doneMs); }
+function focusSegLen(f) { const left = f.total - f.doneMs; return Math.min(f.plan ? (f.plan[f.round - 1] ?? left) : f.mode === 'single' ? f.total : f.work, left); }
+/* 方塊有時段時，專注＋休息都排在這段時間裡：例如 100 分鐘 = 25 專注・10 休息・25・10・30（最後不夠一次休息就併進專注）。
+   開始得晚就只用剩下的時間；開始得早就用方塊的長度。 */
+function focusPlan(windowMs, p) {
+  const work = p.work * 60000, brk = p.brk * 60000, plan = [];
+  if (p.mode === 'single') return [windowMs];
+  let left = windowMs;
+  while (left > 0) {
+    const w = Math.min(work, left); left -= w;
+    if (left < brk + 5 * 60000) { plan.push(w + left); break; }
+    plan.push(w); left -= brk;
+  }
+  return plan;
+}
+function blockWindowMs(b, now) {   // 這個方塊在時間表上還剩多少時間（沒有時段、或已經過了就回傳 0）
+  if (!b || !b.start || b.day == null || !state.monday) return 0;
+  const d = addDays(state.monday, b.day), st = new Date(d.getFullYear(), d.getMonth(), d.getDate(), ...b.start.split(':').map(Number)).getTime();
+  const end = st + (b.minutes || 30) * 60000;
+  return Math.min((b.minutes || 30) * 60000, end - now);
+}
 function normFocus(f) {   // 舊版存的計時（沒有分段資料）當成不分割
   if (!f || f.mode) return f;
   return { ...f, mode: 'single', total: f.end - f.start, work: f.end - f.start, brk: 0, round: 1, phase: 'work', segStart: f.start, segEnd: f.end, doneMs: 0 };
@@ -2316,6 +2335,8 @@ function startFocus(b) {
   if (focus) { toast('已經有一個專注計時在進行'); return; }
   const p = pomoPrefs(), now = Date.now(), total = (b.minutes || 30) * 60000;
   focus = { id: b.id || null, week: ymd(state.monday), name: b.name, start: now, mode: p.mode, total, work: p.work * 60000, brk: p.brk * 60000, round: 1, phase: 'work', segStart: now, doneMs: 0 };
+  const win = blockWindowMs(b, now);
+  if (win >= 10 * 60000) { focus.plan = focusPlan(win, p); focus.total = focus.plan.reduce((a, x) => a + x, 0); }   // 只算專注時間，休息不算
   if (b.taskId) focus.taskId = b.taskId;
   focus.segEnd = now + focusSegLen(focus);
   focus.end = focusEta(focus);
@@ -2326,6 +2347,7 @@ function startTaskFocus(t) {   // 這週已經排了這個任務的方塊，就�
   startFocus(b || { id: null, taskId: t.id, name: t.title, minutes: t.minutes || 30 });
 }
 function focusEta(f) {   // 預計全部結束的時間
+  if (f.plan) { let t = f.segEnd; for (let r = f.round + 1; r <= f.plan.length; r++) t += (f.phase === 'break' && r === f.round + 1 ? 0 : f.brk) + f.plan[r - 1]; return t; }
   let t = f.segEnd, left = f.total - f.doneMs - (f.phase === 'work' ? f.segEnd - f.segStart : 0);
   while (left > 0) { const w = Math.min(f.mode === 'single' ? f.total : f.work, left); t += f.brk + w; left -= w; }
   return t;
@@ -2384,7 +2406,7 @@ function renderFocus() {
   const now = paceFocusNow(focus), left = Math.max(0, focus.segEnd - now), seg = Math.max(1, focus.segEnd - focus.segStart);
   const mmss = `${pad(Math.floor(left / 60000))}:${pad(Math.floor(left / 1000) % 60)}`;
   const brk = focus.phase === 'break', split = focus.mode !== 'single';
-  const rounds = split ? Math.ceil(focus.total / focus.work) : 1;
+  const rounds = focus.plan ? focus.plan.length : split ? Math.ceil(focus.total / focus.work) : 1;
   const doneMin = Math.floor(focusWorkMs(focus, now) / 60000), totalMin = Math.round(focus.total / 60000);
   box.hidden = false; pill.hidden = false; box.classList.toggle('brk', brk);
   document.getElementById('fLbl').textContent = brk ? `休息 ${Math.round(focus.brk / 60000)} 分鐘` : '專注中';
@@ -4699,7 +4721,7 @@ body.nofx .blk-done-pop {
     if (skip) { skip.disabled = paused; skip.title = paused ? (en() ? 'Resume before skipping the break' : '請先繼續計時，再略過休息') : ''; }
     if (!paused) return;
     const brk = focus.phase === 'break', split = focus.mode !== 'single';
-    const rounds = split ? Math.ceil(focus.total / focus.work) : 1;
+    const rounds = focus.plan ? focus.plan.length : split ? Math.ceil(focus.total / focus.work) : 1;
     const workMs = focusWorkMs(focus), doneMin = Math.floor(workMs / 60000), totalMin = Math.round(focus.total / 60000);
     el('fLbl').textContent = en() ? (brk ? 'Break paused' : 'Focus paused') : (brk ? '休息已暫停' : '專注已暫停');
     el('fRound').textContent = en()
