@@ -2,7 +2,7 @@
 # 直接讀你的同步帳號（Firebase），顯示今天的行程和這週任務。
 # 更新時機：開啟時、點一下便利貼、每 5 分鐘。不需要開著瀏覽器，也不需要 AI 排程。
 # 連結方式：步調 → 設定 → 同步 → 「連結電腦桌面便利貼」，再點一下這張便利貼。
-param([switch]$Sync, [string]$Snapshot, [string]$FakeNow, [string]$Skin, [string]$DataDir)
+param([switch]$Sync, [switch]$Live, [string]$Snapshot, [string]$FakeNow, [string]$Skin, [string]$DataDir)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -13,6 +13,8 @@ $dataPath = Join-Path $dir 'data.json'      # last good copy of today's data
 $statusPath = Join-Path $dir 'status.json'  # how the last sync went
 $linkPath = Join-Path $dir 'link.dat'       # the sign-in, encrypted for this Windows user only
 $posPath = Join-Path $dir 'position.json'
+$livePath = Join-Path $dir 'live.json'       # the website's live state: open or not, last change, running focus timer
+$tokenPath = Join-Path $dir 'token.dat'     # short-lived sign-in token, reused for an hour so quick checks cost one request
 $keepPath = Join-Path $dir 'keep-open'     # present = 一直開著: pace-note.vbs starts the note again whenever it closes
 $appUrl = 'https://block-planner-beta.vercel.app'
 $apiKey = 'AIzaSyADaHf4Xhn6JyGLfaxINxWlwDQV2Vei-Ew'   # the public web config of the Pace Firebase project
@@ -79,18 +81,53 @@ function DocData($doc) {
 }
 function Arr($x) { if ($null -eq $x) { , @() } else { , @($x) } }
 
+# a sign-in token for Firestore: reuse the saved one while it has 5 minutes left, otherwise trade the link for a new one.
+# Returns 'unlinked' / 'relink' when there is nothing to sign in with.
+function Get-Auth([bool]$fresh) {
+    $link = Read-Link
+    if (-not $link -or -not $link.rt -or -not $link.uid) { return 'unlinked' }
+    if (-not $fresh -and (Test-Path $tokenPath)) {
+        try {
+            $c = [System.Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect([System.IO.File]::ReadAllBytes($tokenPath), $null, 'CurrentUser')) | ConvertFrom-Json
+            if ($c.uid -eq $link.uid -and [long]$c.exp -gt [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 300000) { return @{ id = "$($c.id)"; uid = "$($link.uid)" } }
+        } catch {}
+    }
+    $t = Http "$tokenUrl`?key=$apiKey" 'POST' ('grant_type=refresh_token&refresh_token=' + [uri]::EscapeDataString($link.rt)) 'application/x-www-form-urlencoded' $null
+    if ($t.code -ge 400 -and $t.code -lt 500) { Remove-Item -Force -ErrorAction SilentlyContinue $tokenPath; return 'relink' }   # signed out, password changed or account deleted
+    if ($t.code -ge 500) { throw "token $($t.code)" }
+    $tok = $t.text | ConvertFrom-Json
+    if ($tok.refresh_token -and $tok.refresh_token -ne $link.rt) { Save-Link $tok.refresh_token $link.uid }
+    $exp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ([int]$tok.expires_in) * 1000
+    try { [System.IO.File]::WriteAllBytes($tokenPath, [System.Security.Cryptography.ProtectedData]::Protect([System.Text.Encoding]::UTF8.GetBytes((@{ id = $tok.id_token; exp = $exp; uid = $link.uid } | ConvertTo-Json -Compress)), $null, 'CurrentUser')) } catch {}
+    @{ id = "$($tok.id_token)"; uid = "$($link.uid)" }
+}
+function Get-Doc($auth, [string]$name) {
+    $r = Http "$fsUrl/projects/$project/databases/(default)/documents/users/$($auth.uid)/docs/$name" 'GET' $null $null $auth.id
+    if ($r.code -eq 404) { return $null }
+    if ($r.code -ge 400) { throw "read $name $($r.code)" }
+    $r.text | ConvertFrom-Json
+}
+# the website's live/state document → live.json (plain JSON, so the note can read it quickly)
+function Save-Live($doc) {
+    $d = $null
+    if ($doc -and ($doc.PSObject.Properties.Name -contains 'fields') -and ($doc.fields.PSObject.Properties.Name -contains 'd')) { $d = FV $doc.fields.d }
+    Write-Json $livePath ([ordered]@{ fetchedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); d = $d })
+}
+function Do-Live {
+    try {
+        $auth = Get-Auth $false; if ($auth -is [string]) { return }
+        try { $doc = Get-Doc $auth 'live~state' } catch { if ("$_" -match ' 40[13]$') { $auth = Get-Auth $true; $doc = Get-Doc $auth 'live~state' } else { throw } }
+        Save-Live $doc
+    } catch {}
+}
 function Do-Sync {
     $status = @{ state = 'ok'; at = (Get-Date).ToString('o') }
     try {
-        $link = Read-Link
-        if (-not $link -or -not $link.rt -or -not $link.uid) { $status.state = 'unlinked'; return }
-        $t = Http "$tokenUrl`?key=$apiKey" 'POST' ('grant_type=refresh_token&refresh_token=' + [uri]::EscapeDataString($link.rt)) 'application/x-www-form-urlencoded' $null
-        if ($t.code -ge 400 -and $t.code -lt 500) { $status.state = 'relink'; return }   # signed out, password changed or account deleted
-        if ($t.code -ge 500) { throw "token $($t.code)" }
-        $tok = $t.text | ConvertFrom-Json
-        if ($tok.refresh_token -and $tok.refresh_token -ne $link.rt) { Save-Link $tok.refresh_token $link.uid }
-        $id = $tok.id_token; $base = "$fsUrl/projects/$project/databases/(default)/documents/users/$($link.uid)"
-        $get = { param($name) $r = Http "$base/docs/$name" 'GET' $null $null $id; if ($r.code -eq 404) { return $null }; if ($r.code -ge 400) { throw "read $name $($r.code)" }; DocData ($r.text | ConvertFrom-Json) }
+        $auth = Get-Auth $true
+        if ($auth -is [string]) { $status.state = $auth; return }
+        $id = $auth.id; $base = "$fsUrl/projects/$project/databases/(default)/documents/users/$($auth.uid)"
+        $get = { param($name) DocData (Get-Doc $auth $name) }
+        try { Save-Live (Get-Doc $auth 'live~state') } catch {}
         $now = Now; $key = MondayKey $now
         $cfg = & $get 'config~main'
         $week = & $get "weeks~$key"
@@ -119,7 +156,7 @@ function Do-Sync {
     } catch { $status.state = 'offline'; $status.error = "$($_.Exception.Message)" }
     finally { Write-Json $statusPath $status }
 }
-if ($Sync) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Do-Sync; return }
+if ($Sync -or $Live) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; if ($Sync) { Do-Sync } else { Do-Live }; return }
 
 # ---------- the note ----------
 if (-not $Snapshot) {
@@ -186,6 +223,16 @@ function Get-Today {
           <TextBlock x:Name="DateText" FontSize="13" Margin="10,0,0,6" VerticalAlignment="Bottom"/>
         </StackPanel>
         <TextBlock x:Name="Holiday" FontSize="12" FontWeight="Bold" Margin="0,4,0,0" Visibility="Collapsed"/>
+        <Border x:Name="FocusCard" CornerRadius="12" Padding="14,11" Margin="0,10,0,0" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock x:Name="FLabel" FontSize="11" FontWeight="Bold" Foreground="#E6FFFFFF"/>
+            <TextBlock x:Name="FName" FontSize="16" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            <TextBlock x:Name="FRound" FontSize="11.5" FontWeight="Bold" Foreground="#E6FFFFFF" Margin="0,3,0,0"/>
+            <TextBlock x:Name="FTime" FontSize="40" FontWeight="Bold" FontFamily="Consolas" Foreground="White" Margin="0,2,0,2"/>
+            <Border Height="5" CornerRadius="3" Background="#44FFFFFF"><Border x:Name="FBar" HorizontalAlignment="Left" CornerRadius="3" Background="White" Width="0"/></Border>
+            <TextBlock x:Name="FAll" FontSize="11" Foreground="#E6FFFFFF" Margin="0,6,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
         <Border x:Name="NowCard" CornerRadius="10" Padding="12,9" Margin="0,10,0,0">
           <StackPanel>
             <TextBlock x:Name="NowLabel" FontSize="11" FontWeight="Bold" Opacity="0.75"/>
@@ -209,7 +256,7 @@ function Get-Today {
 </Window>
 '@
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-$ui = @{}; foreach ($n in 'Note', 'Tape', 'Clock', 'DateText', 'Holiday', 'NowCard', 'NowLabel', 'NowName', 'NowLeft', 'Body', 'NextTitle', 'NextList', 'TaskTitle', 'TaskList', 'Foot') { $ui[$n] = $win.FindName($n) }
+$ui = @{}; foreach ($n in 'FocusCard', 'FLabel', 'FName', 'FRound', 'FTime', 'FBar', 'FAll', 'Note', 'Tape', 'Clock', 'DateText', 'Holiday', 'NowCard', 'NowLabel', 'NowName', 'NowLeft', 'Body', 'NextTitle', 'NextList', 'TaskTitle', 'TaskList', 'Foot') { $ui[$n] = $win.FindName($n) }
 
 function Add-Row($panel, [string]$dot, [string]$left, [string]$right, $p, [bool]$strike) {
     $b = New-Object System.Windows.Controls.Border; $b.CornerRadius = 8; $b.Padding = '9,5'; $b.Margin = '0,0,0,4'; $b.Background = Brush $p.card
@@ -223,6 +270,53 @@ function Add-Row($panel, [string]$dot, [string]$left, [string]$right, $p, [bool]
     $t2 = New-Object System.Windows.Controls.TextBlock; $t2.Text = $right; $t2.FontSize = 13; $t2.TextWrapping = 'Wrap'; $t2.Foreground = Brush $p.fg
     if ($strike) { $t2.TextDecorations = [System.Windows.TextDecorations]::Strikethrough; $t2.Opacity = 0.55 }
     [void]$g.Children.Add($t2); $b.Child = $g; [void]$panel.Children.Add($b)
+}
+
+# the running focus timer, worked out from the times the website saved (same rules as the website's timer)
+function Get-FocusView {
+    $l = Read-Json $livePath
+    if (-not $l -or -not $l.d -or -not $l.d.focus) { return $null }
+    $f = $l.d.focus
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $paused = $f.paused -and [double]$f.paused -gt 0
+    $t = if ($paused) { [double]$f.paused } else { $nowMs }
+    $plan = @(); if ($f.plan) { $plan = @($f.plan | ForEach-Object { [double]$_ }) }
+    $total = [double]$f.total; $work = [double]$f.work; $brk = [double]$f.brk; $single = "$($f.mode)" -eq 'single'
+    $phase = "$($f.phase)"; $round = [int]$f.round; $segStart = [double]$f.segStart; $segEnd = [double]$f.segEnd; $done = [double]$f.doneMs
+    $segLen = { param($r) $left = $total - $done; $b = if ($plan.Count) { if ($r -le $plan.Count) { $plan[$r - 1] } else { $left } } elseif ($single) { $total } else { $work }; [math]::Min($b, $left) }
+    $guard = 0
+    while ($t -ge $segEnd -and $guard -lt 200) {
+        $guard++
+        if ($phase -eq 'work') {
+            $done += $segEnd - $segStart
+            if ($done -ge $total - 1000) { return $null }   # finished
+            $phase = 'break'; $segStart = $segEnd; $segEnd = $segStart + $brk
+        } else { $round++; $phase = 'work'; $segStart = $segEnd; $segEnd = $segStart + (& $segLen $round) }
+    }
+    $workMs = $done + $(if ($phase -eq 'work') { [math]::Max(0, [math]::Min($t, $segEnd) - $segStart) } else { 0 })
+    $rounds = if ($plan.Count) { $plan.Count } elseif ($single) { 1 } else { [math]::Ceiling($total / $work) }
+    # when it all ends
+    $eta = $segEnd
+    if ($plan.Count) { for ($r = $round + 1; $r -le $plan.Count; $r++) { $eta += $(if ($phase -eq 'break' -and $r -eq $round + 1) { 0 } else { $brk }) + $plan[$r - 1] } }
+    else { $left = $total - $done - $(if ($phase -eq 'work') { $segEnd - $segStart } else { 0 }); while ($left -gt 0) { $w = [math]::Min($(if ($single) { $total } else { $work }), $left); $eta += $brk + $w; $left -= $w } }
+    if ($paused) { $eta += $nowMs - $t }
+    [pscustomobject]@{ name = "$($f.name)"; phase = $phase; round = $round; rounds = $rounds; single = $single; paused = $paused
+        left = [math]::Max(0, $segEnd - $t); seg = [math]::Max(1, $segEnd - $segStart); workMs = $workMs; total = $total; brk = $brk
+        eta = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$eta).LocalDateTime }
+}
+function Render-Focus($p) {
+    $v = if ($script:linkedOk) { Get-FocusView } else { $null }
+    $script:focusOn = [bool]$v
+    if (-not $v) { $ui.FocusCard.Visibility = 'Collapsed'; return }
+    $ui.FocusCard.Visibility = 'Visible'
+    $brk = $v.phase -eq 'break'
+    $ui.FocusCard.Background = Brush $(if ($brk) { '#2E6B3F' } else { $p.accent })
+    $ui.FLabel.Text = $(if ($v.paused) { if ($brk) { '休息已暫停' } else { '專注已暫停' } } elseif ($brk) { "休息 $([math]::Round($v.brk / 60000)) 分鐘" } else { '專注中' })
+    $ui.FName.Text = $v.name
+    $ui.FRound.Text = $(if ($v.single) { '不分割・' } else { "第 $($v.round) / $($v.rounds) 輪・" }) + $(if ($v.paused) { '已暫停' } elseif ($brk) { '休息中' } else { '專注中' })
+    $sec = [math]::Floor($v.left / 1000); $ui.FTime.Text = '{0:00}:{1:00}' -f [math]::Floor($sec / 60), ($sec % 60)
+    $ui.FBar.Width = [math]::Max(0, 262 * (1 - $v.left / $v.seg))
+    $ui.FAll.Text = "整體進度 $([math]::Floor($v.workMs / 60000)) / $([math]::Round($v.total / 60000)) 分鐘（$([math]::Min(100, [math]::Round($v.workMs / $v.total * 100)))%）・預計 $($v.eta.ToString('HH:mm')) 結束"
 }
 
 function Render {
@@ -240,6 +334,8 @@ function Render {
     $ui.Clock.Text = $now.ToString('HH:mm')
     $ui.DateText.Text = "週$($dayNames[([int]$now.DayOfWeek + 6) % 7])・$($now.Month)/$($now.Day)"
     $ui.NowCard.Background = Brush $p.card; $ui.NowLabel.Foreground = Brush $p.sub
+    $script:palette = $p; $script:linkedOk = $linked -and $state -ne 'relink'
+    Render-Focus $p
     if (-not $linked -or $state -eq 'relink' -or -not $script:data) {
         $ui.Body.Visibility = 'Collapsed'; $ui.Holiday.Visibility = 'Collapsed'
         if (-not $linked) { $ui.NowLabel.Text = '還沒連結步調'; $ui.NowName.Text = '等你按「連結」'; $ui.NowLeft.Text = '打開步調網站的「便利貼」頁，按「連結桌面便利貼」，這裡就會自動出現你的行程。' }
@@ -265,7 +361,7 @@ function Render {
     if ($tasks.Count) { foreach ($k in $tasks) { $due = ''; if ($k.due) { try { $due = ' （' + ([datetime]$k.due).ToString('M/d') + '）' } catch {} }; Add-Row $ui.TaskList $p.accent '' ("$($k.title)$due") $p $false } }
     else { Add-Row $ui.TaskList $p.sub '' '這週沒有待辦任務' $p $false }
     $at = try { ([datetime]$script:data.syncedAt).ToLocalTime().ToString('HH:mm') } catch { '?' }
-    $line = if ($script:hint) { $script:hint } elseif ($state -eq 'offline') { "連不上網路，顯示 $at 的資料" } else { "已同步 $at・每 5 分鐘自動更新" }
+    $line = if ($script:hint) { $script:hint } elseif ($state -eq 'offline') { "連不上網路，顯示 $at 的資料" } else { "已同步 $at・步調開著時幾秒內更新" }
     $ui.Foot.Text = "$line`n點一下立刻同步・連點 5 下打開步調"
 }
 
@@ -278,6 +374,28 @@ function Start-Sync {
     $psi.FileName = 'powershell.exe'; $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$self`" -Sync" + $(if ($DataDir) { " -DataDir `"$DataDir`"" } else { '' })
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     try { $script:worker = [System.Diagnostics.Process]::Start($psi); $script:lastSync = Get-Date; $script:hint = '同步中…' } catch { $script:hint = '無法啟動同步' }
+}
+# the quick check of the website's live state: every 10 seconds while the website is open somewhere, otherwise every minute.
+# When the website says something changed after our last full sync, sync now.
+$script:liveWorker = $null; $script:lastLive = [datetime]::MinValue; $script:seenChange = 0
+function Start-Live {
+    if ($Snapshot -or ($script:liveWorker -and -not $script:liveWorker.HasExited)) { return }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'powershell.exe'; $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$self`" -Live" + $(if ($DataDir) { " -DataDir `"$DataDir`"" } else { '' })
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    try { $script:liveWorker = [System.Diagnostics.Process]::Start($psi); $script:lastLive = Get-Date } catch {}
+}
+function Check-Live {
+    if (-not (Test-Path $linkPath)) { return }
+    $l = Read-Json $livePath; $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $open = $l -and $l.d -and [double]$l.d.openUntil -gt $nowMs
+    if ($l -and $l.d -and $l.d.changed) {
+        $ch = [double]$l.d.changed
+        if ($script:seenChange -eq 0) { $script:seenChange = $ch }
+        elseif ($ch -gt $script:seenChange) { $script:seenChange = $ch; Start-Sync }
+    }
+    $every = if ($open) { 10 } else { 60 }
+    if (((Get-Date) - $script:lastLive).TotalSeconds -ge $every) { Start-Live }
 }
 # a link code copied from the web app: pace-note:<base64 of {"rt":…,"uid":…}>
 function Try-Link {
@@ -388,6 +506,9 @@ $fast = New-Object System.Windows.Threading.DispatcherTimer; $fast.Interval = [T
 $script:fastN = 0
 $fast.Add_Tick({ try {
     if ($script:worker -and $script:worker.HasExited) { $script:worker = $null; $script:hint = ''; Render }
+    if ($script:liveWorker -and $script:liveWorker.HasExited) { $script:liveWorker = $null; Render-Focus $script:palette }
+    elseif ($script:focusOn) { Render-Focus $script:palette }   # the countdown ticks every second
+    Check-Live
     # not linked yet: watch for the link code the web app copies, so pressing 安裝 / 連結 there is all it takes
     $script:fastN++
     if ($script:fastN % 3 -eq 0 -and (-not (Test-Path $linkPath) -or (Read-Json $statusPath).state -eq 'relink')) { if (Try-Link) { Start-Sync; Render } }

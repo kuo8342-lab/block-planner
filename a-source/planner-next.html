@@ -873,8 +873,8 @@ body.nofx[data-skin="neon"]::after { display: none; }
     <p class="hint" style="margin:0">任務的「提醒我」在每個任務旁邊勾選，會在整點、:15、:30、:45 跳出鬧鐘。</p>
     <div class="pref-grid">
       <label>通知聲（1–2 秒）<select id="notifySound"><option value="ding">叮咀（LINE 風）</option><option value="pop">彈出（Messenger 風）</option><option value="chime">清脬（Google Chat 風）</option></select></label>
-      <label>番茄鐘結束音效（15 秒）<select id="alarmSound"><option value="bell">經典鬧鐘</option><option value="piano">輕快鋼琴</option><option value="xylo">木琴</option><option value="pulse">電子脈衝</option></select></label>
-      <button class="btn" type="button" id="alarmTest">試聽提醒音</button>
+      <label>番茄鐘鈴聲（專注、休息到了各響 15 秒）<select id="alarmSound"><option value="bell">經典鬧鐘</option><option value="piano">輕快鋼琴</option><option value="xylo">木琴</option><option value="pulse">電子脈衝</option></select></label>
+      <button class="btn" type="button" id="alarmTest">試聽番茄鐘鈴聲</button>
       <label>任務改動後幾秒跳出匯出確認<input id="exportSec" type="number" min="5" step="5"></label>
       <label>番茄鐘模式<select id="pomoMode"><option value="split">分段（專注、休息輪流）</option><option value="single">不分割（一次做完）</option></select></label>
       <label>專注分鐘<input id="pomoWork" type="number" min="5" max="120" step="5"></label>
@@ -1582,7 +1582,7 @@ function showRemindNow(msg) {
   el.hidden = false; el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
   try { if ('Notification' in window && Notification.permission === 'granted') new Notification('方塊週排程', { body: msg }); } catch (e) {}
 }
-document.getElementById('wRemindOk').addEventListener('click', () => { document.getElementById('wRemind').hidden = true; });
+document.getElementById('wRemindOk').addEventListener('click', () => { document.getElementById('wRemind').hidden = true; stopAlarmSound(); });
 document.addEventListener('click', e => { const w = e.target.closest('[data-wdone]'); if (w) toggleDone(w.dataset.wdone); const x = e.target.closest('[data-wfail]'); if (x) toggleFail(x.dataset.wfail); });
 
 /* ---------- export tasks for the Windows reminder program ---------- */
@@ -1644,8 +1644,8 @@ function playAlarmSound(withMusic) {
     const cfg = SOUNDS[prefGet('planner-alarm-sound', 'bell')] || SOUNDS.bell;
     const len = 15;   // 番茄鐘結束音效固定 15 秒
     const t0 = ctx.currentTime + .05;
-    playNotifyPing(ctx, t0);   // 先嘰一聲通知音（1.5 秒內），再播長音效
-    for (let i = 0, t = 1.6; withMusic && t < len + 1.6; i++, t += cfg.step) {
+    if (!withMusic) playNotifyPing(ctx, t0);   // 一般提醒：只嘰一聲通知音；番茄鐘：只播 15 秒鈴聲
+    for (let i = 0, t = 0; withMusic && t < len; i++, t += cfg.step) {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = cfg.type; o.frequency.value = cfg.seq[i % cfg.seq.length];
       g.gain.setValueAtTime(0.0001, t0 + t);
@@ -1707,7 +1707,7 @@ function nextAlarm() {
   document.getElementById('alarmMsg').textContent = a.msg;
   el.classList.remove('closing'); el.hidden = false;
   card.style.animation = 'none'; void card.offsetWidth; card.style.animation = '';
-  playAlarmSound();
+  playAlarmSound(a.label === '番茄鐘');   // 番茄鐘每段結束（專注到了、休息到了）都響 15 秒鈴聲
   try { if ('Notification' in window && Notification.permission === 'granted') new Notification(a.label, { body: a.msg }); } catch (e) {}
   setTimeout(() => document.getElementById('alarmOk').focus({ preventScroll: true }), 60);
 }
@@ -2353,8 +2353,10 @@ function focusEta(f) {   // 預計全部結束的時間
   return t;
 }
 function focusWorkMs(f, now = paceFocusNow(f)) { return f.doneMs + (f.phase === 'work' ? Math.max(0, Math.min(now, f.segEnd) - f.segStart) : 0); }
+let focusQuiet = false;   // 自己按「跳過休息」時不響
 function focusNotice(msg) {
-  if (document.body.classList.contains('w')) { showRemind(msg); playAlarmSound(false); }
+  if (focusQuiet) return;
+  if (document.body.classList.contains('w')) { showRemind(msg); playAlarmSound(true); }
   else showAlarm(msg, '番茄鐘');
 }
 /* 時間到了就換段；回答「休息結束」等提醒只在剛剛發生時跳（重新整理後補算的不吵人） */
@@ -2378,7 +2380,7 @@ function advanceFocus() {
 }
 function skipBreak() {
   if (!focus || focus.phase !== 'break') return;
-  focus.segEnd = Date.now(); advanceFocus(); renderFocus();
+  focus.segEnd = Date.now(); focusQuiet = true; try { advanceFocus(); } finally { focusQuiet = false; } renderFocus();
 }
 async function finishFocus(completed) {
   if (!focus) return;

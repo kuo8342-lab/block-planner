@@ -62,13 +62,15 @@
     $('syncOut').hidden = true; $('syncInBox').hidden = false; $('syncWho').textContent = u.email || u.displayName || '已登入';
     const { fs, db } = fb, col = fs.collection(db, 'users', u.uid, 'docs');
     const push = (p, d, t) => fs.setDoc(fs.doc(col, idOf(p)), { p, t, d: d ?? null, del: d == null }).catch(() => msg('有些變更還沒上傳，連上網路後會自動補傳。'));
-    unhook = paceStore.onWrite(push);
+    const unhookWrite = paceStore.onWrite(push), unhookLive = paceStore.onWrite(() => live.touch());
+    unhook = () => { unhookWrite(); unhookLive(); };
+    live.touch();
     let first = true;
     unsub = fs.onSnapshot(col, snap => {
       const seen = new Set();
       for (const ch of snap.docChanges()) {
         if (ch.type === 'removed') continue;
-        const r = ch.doc.data(); if (!r || !r.p) continue;
+        const r = ch.doc.data(); if (!r || !r.p || r.p.startsWith('live/')) continue;   // live/ = for the desktop note only
         seen.add(r.p);
         const mine = paceStore.read(r.p);
         if (r.t > mine.t || mine.t === 0) paceStore.apply(r.p, r.del ? null : r.d, r.t);   // t 0 = never edited here (e.g. the starter settings)
@@ -82,6 +84,23 @@
       if (status) status.textContent = snap.metadata.hasPendingWrites ? '同步中…' : '已同步';
     }, () => msg('同步中斷了，請重新登入。'));
   }
+  /* ---------- live/state: tells the desktop sticky note that this page is open and when something changed, plus the running
+     focus timer. While it is fresh the note checks every 10 seconds instead of every minute. */
+  const live = (() => {
+    let focus = null, changed = Date.now(), timer = 0, beat = 0;
+    const write = () => {
+      clearTimeout(timer); timer = 0;
+      if (!fb || !user) return;
+      const now = Date.now(), d = { focus, changed, openUntil: document.hidden ? 0 : now + 150000 };
+      try { fb.fs.setDoc(fb.fs.doc(fb.fs.collection(fb.db, 'users', user.uid, 'docs'), 'live~state'), { p: 'live/state', t: now, d, del: false }).catch(() => {}); } catch (e) {}
+    };
+    const soon = ms => { if (!timer) timer = setTimeout(write, ms); };
+    if (!beat) beat = setInterval(() => { if (!document.hidden) write(); }, 60000);
+    document.addEventListener('visibilitychange', () => soon(500));
+    return { touch: () => { changed = Date.now(); soon(1500); }, focus: d => { focus = d; clearTimeout(timer); timer = 0; write(); } };
+  })();
+  window.paceLive = live;
+
   function stop() {
     unsub?.(); unhook?.(); unsub = unhook = null; user = null; userHooks.forEach(f => f(null));
     $('syncOut').hidden = false; $('syncInBox').hidden = true;

@@ -47,10 +47,26 @@
     el('focusPill').textContent = `${en() ? 'Paused' : '已暫停'} ${el('fTime').textContent}`;
   }
 
+  /* the desktop sticky note shows the running timer too: put its state in the synced docs as live/focus whenever it
+     changes (start, next round, pause, resume, skip, stop). The note counts down by itself from these times. */
+  let liveSig = null;
+  function publishLive(force) {
+    const paused = focus ? clock.read(focus) : null;
+    const sig = focus ? JSON.stringify([focus.start, focus.segStart, focus.segEnd, focus.phase, focus.round, paused && paused.at]) : '';
+    if (!force && sig === liveSig) return;
+    if (!force && liveSig === null && !focus) { liveSig = sig; return; }   // nothing running when the page opened: no write
+    if (!window.paceLive || !window.paceSync?.user?.()) return;
+    liveSig = sig;
+    window.paceLive.focus(focus ? { name: focus.name, mode: focus.mode, phase: focus.phase, round: focus.round, total: focus.total, work: focus.work, brk: focus.brk,
+      doneMs: focus.doneMs, start: focus.start, segStart: focus.segStart, segEnd: focus.segEnd, end: focus.end, plan: focus.plan || null, paused: paused ? paused.at : null } : null);
+  }
+  window.paceSync?.onUser?.(u => { if (u && focus) publishLive(true); });
+
   renderFocus = function (...args) {
     if (focus) lastSession = { start: focus.start };
     const result = originalRender.apply(this, args);
     updateControl();
+    try { publishLive(false); } catch (_) {}
     return result;
   };
 

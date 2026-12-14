@@ -114,6 +114,8 @@
  "彈出（Messenger 風）": "Pop",
  "清脬（Google Chat 風）": "Chime",
  "番茄鐘結束音效（15 秒）": "Focus-end sound (15 s)",
+ "番茄鐘鈴聲（專注、休息到了各響 15 秒）": "Focus timer bell (15 s when focus or a break ends)",
+ "試聽番茄鐘鈴聲": "Play the bell",
  "經典鬧鐘": "Classic alarm",
  "輕快鋼琴": "Light piano",
  "木琴": "Xylophone",
