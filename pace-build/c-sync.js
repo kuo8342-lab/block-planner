@@ -70,7 +70,9 @@
       const seen = new Set();
       for (const ch of snap.docChanges()) {
         if (ch.type === 'removed') continue;
-        const r = ch.doc.data(); if (!r || !r.p || r.p.startsWith('live/')) continue;   // live/ = for the desktop note only
+        const r = ch.doc.data(); if (!r || !r.p) continue;
+        if (r.p === 'live/state') { live.remote(r.d); continue; }   // live/ is between this page and the desktop note, not part of the plan
+        if (r.p.startsWith('live/')) continue;
         seen.add(r.p);
         const mine = paceStore.read(r.p);
         if (r.t > mine.t || mine.t === 0) paceStore.apply(r.p, r.del ? null : r.d, r.t);   // t 0 = never edited here (e.g. the starter settings)
@@ -87,17 +89,25 @@
   /* ---------- live/state: tells the desktop sticky note that this page is open and when something changed, plus the running
      focus timer. While it is fresh the note checks every 10 seconds instead of every minute. */
   const live = (() => {
-    let focus = null, changed = Date.now(), timer = 0, beat = 0;
+    let changed = Date.now(), timer = 0, beat = 0, lastRev = 0, adopt = null;
+    const ref = () => fb.fs.doc(fb.fs.collection(fb.db, 'users', user.uid, 'docs'), 'live~state');
+    // each writer replaces only its own fields, so the page's heartbeat never undoes a timer the note just changed
+    const put = (d, fields) => { if (!fb || !user) return; try { fb.fs.setDoc(ref(), { p: 'live/state', t: Date.now(), del: false, d }, { mergeFields: ['p', 't', 'del', ...fields.map(k => 'd.' + k)] }).catch(() => {}); } catch (e) {} };
     const write = () => {
       clearTimeout(timer); timer = 0;
-      if (!fb || !user) return;
-      const now = Date.now(), d = { focus, changed, openUntil: document.hidden ? 0 : now + 150000 };
-      try { fb.fs.setDoc(fb.fs.doc(fb.fs.collection(fb.db, 'users', user.uid, 'docs'), 'live~state'), { p: 'live/state', t: now, d, del: false }).catch(() => {}); } catch (e) {}
+      const now = Date.now(), pomo = typeof pomoPrefs === 'function' ? pomoPrefs() : null;
+      put({ changed, openUntil: document.hidden ? 0 : now + 150000, pomo }, ['changed', 'openUntil', 'pomo']);
     };
     const soon = ms => { if (!timer) timer = setTimeout(write, ms); };
     if (!beat) beat = setInterval(() => { if (!document.hidden) write(); }, 60000);
     document.addEventListener('visibilitychange', () => soon(500));
-    return { touch: () => { changed = Date.now(); soon(1500); }, focus: d => { focus = d; clearTimeout(timer); timer = 0; write(); } };
+    return {
+      touch: () => { changed = Date.now(); soon(1500); },
+      focus: d => { const now = Date.now(); lastRev = now; put({ focus: d, focusBy: 'web', focusRev: now }, ['focus', 'focusBy', 'focusRev']); },
+      // the desktop note started, paused or ended a timer: this page takes it over
+      remote: d => { if (d && d.focusBy === 'note' && Number(d.focusRev) > lastRev) { lastRev = Number(d.focusRev); try { adopt && adopt(d.focus || null); } catch (e) {} } },
+      onAdopt: fn => { adopt = fn; }
+    };
   })();
   window.paceLive = live;
 

@@ -2,7 +2,7 @@
 # 直接讀你的同步帳號（Firebase），顯示今天的行程和這週任務。
 # 更新時機：開啟時、點一下便利貼、每 5 分鐘。不需要開著瀏覽器，也不需要 AI 排程。
 # 連結方式：步調 → 設定 → 同步 → 「連結電腦桌面便利貼」，再點一下這張便利貼。
-param([switch]$Sync, [switch]$Live, [string]$Snapshot, [string]$FakeNow, [string]$Skin, [string]$DataDir)
+param([switch]$Sync, [switch]$Live, [string]$Act, [string]$Snapshot, [string]$FakeNow, [string]$Skin, [string]$DataDir)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -156,7 +156,164 @@ function Do-Sync {
     } catch { $status.state = 'offline'; $status.error = "$($_.Exception.Message)" }
     finally { Write-Json $statusPath $status }
 }
-if ($Sync -or $Live) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; if ($Sync) { Do-Sync } else { Do-Live }; return }
+# ---------- writing from the note: quick add, tick a block, control the focus timer ----------
+# plain value → Firestore REST value
+function TV($x) {
+    if ($null -eq $x) { return @{ nullValue = $null } }
+    if ($x -is [string]) { return @{ stringValue = $x } }
+    if ($x -is [bool]) { return @{ booleanValue = $x } }
+    if ($x -is [int] -or $x -is [long]) { return @{ integerValue = "$x" } }
+    if ($x -is [double] -or $x -is [decimal] -or $x -is [single]) {
+        if ([math]::Floor([double]$x) -eq [double]$x -and [math]::Abs([double]$x) -lt 9e15) { return @{ integerValue = ([long]$x).ToString() } }
+        return @{ doubleValue = [double]$x }
+    }
+    if ($x -is [System.Collections.IDictionary]) { $f = [ordered]@{}; foreach ($k in @($x.Keys)) { $f["$k"] = TV $x[$k] }; return @{ mapValue = @{ fields = $f } } }
+    if ($x -is [pscustomobject]) { $f = [ordered]@{}; foreach ($p in $x.PSObject.Properties) { $f[$p.Name] = TV $p.Value }; return @{ mapValue = @{ fields = $f } } }
+    if ($x -is [System.Collections.IEnumerable]) { $vals = New-Object System.Collections.ArrayList; foreach ($y in $x) { [void]$vals.Add((TV $y)) }; return @{ arrayValue = @{ values = $vals.ToArray() } } }
+    @{ stringValue = "$x" }
+}
+# write fields of one synced document; with a mask only those fields change (dotted paths reach inside d)
+function Patch-Doc($auth, [string]$name, $fields, [string[]]$mask) {
+    $f = [ordered]@{}; foreach ($k in @($fields.Keys)) { $f[$k] = TV $fields[$k] }
+    $q = if ($mask) { '?' + (($mask | ForEach-Object { 'updateMask.fieldPaths=' + [uri]::EscapeDataString($_) }) -join '&') } else { '' }
+    $r = Http "$fsUrl/projects/$project/databases/(default)/documents/users/$($auth.uid)/docs/$name$q" 'PATCH' (@{ fields = $f } | ConvertTo-Json -Depth 40 -Compress) 'application/json' $auth.id
+    if ($r.code -ge 400) { throw "write $name $($r.code)" }
+}
+function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+function NewId { -join ((1..8) | ForEach-Object { '0123456789abcdefghijklmnopqrstuvwxyz'[(Get-Random -Maximum 36)] }) }
+function G($o, [string]$k) { if ($null -eq $o) { return $null }; if ($o -is [System.Collections.IDictionary]) { return $o[$k] }; $o.$k }
+
+# the focus timer, same rules as the website: work and break take turns until the work adds up to total;
+# with a plan (fitted into a block's time) each round has its own length
+function Focus-At($f, [double]$t) {
+    $plan = @(); $pl = G $f 'plan'; if ($pl) { $plan = @($pl | ForEach-Object { [double]$_ }) }
+    $s = @{ total = [double](G $f 'total'); work = [double](G $f 'work'); brk = [double](G $f 'brk'); single = "$(G $f 'mode')" -eq 'single'; plan = $plan
+        phase = "$(G $f 'phase')"; round = [int](G $f 'round'); segStart = [double](G $f 'segStart'); segEnd = [double](G $f 'segEnd'); doneMs = [double](G $f 'doneMs'); finished = $false }
+    $guard = 0
+    while ($t -ge $s.segEnd -and $guard -lt 300) {
+        $guard++
+        if ($s.phase -eq 'work') {
+            $s.doneMs += $s.segEnd - $s.segStart
+            if ($s.doneMs -ge $s.total - 1000) { $s.finished = $true; $s.segStart = $s.segEnd; break }
+            $s.phase = 'break'; $s.segStart = $s.segEnd; $s.segEnd = $s.segStart + $s.brk
+        } else { $s.round++; $s.phase = 'work'; $s.segStart = $s.segEnd; $s.segEnd = $s.segStart + (Focus-SegLen $s) }
+    }
+    $s.workMs = $s.doneMs + $(if ($s.phase -eq 'work' -and -not $s.finished) { [math]::Max(0.0, [math]::Min($t, $s.segEnd) - $s.segStart) } else { 0 })
+    $s.rounds = if ($plan.Count) { $plan.Count } elseif ($s.single) { 1 } else { [math]::Ceiling($s.total / [math]::Max(1, $s.work)) }
+    $s
+}
+function Focus-SegLen($s) { $left = $s.total - $s.doneMs; $b = if ($s.plan.Count) { if ($s.round -le $s.plan.Count) { $s.plan[$s.round - 1] } else { $left } } elseif ($s.single) { $s.total } else { $s.work }; [math]::Min($b, $left) }
+function Focus-Eta($s) {
+    $eta = $s.segEnd
+    if ($s.plan.Count) { for ($r = $s.round + 1; $r -le $s.plan.Count; $r++) { $eta += $(if ($s.phase -eq 'break' -and $r -eq $s.round + 1) { 0 } else { $s.brk }) + $s.plan[$r - 1] } }
+    else { $left = $s.total - $s.doneMs - $(if ($s.phase -eq 'work') { $s.segEnd - $s.segStart } else { 0 }); while ($left -gt 0) { $w = [math]::Min($(if ($s.single) { $s.total } else { $s.work }), $left); $eta += $s.brk + $w; $left -= $w } }
+    $eta
+}
+# 方塊有時段時，專注＋休息都排在這段時間裡（跟網站一樣）
+function Focus-Plan([double]$win, $p) {
+    $work = [double]$p.work * 60000; $brk = [double]$p.brk * 60000
+    if ("$($p.mode)" -eq 'single') { return , @($win) }
+    $plan = New-Object System.Collections.ArrayList; $left = $win
+    while ($left -gt 0) { $w = [math]::Min($work, $left); $left -= $w; if ($left -lt $brk + 300000) { [void]$plan.Add($w + $left); break }; [void]$plan.Add($w); $left -= $brk }
+    , $plan.ToArray()
+}
+
+function Act-Result([bool]$ok, [string]$msg) { Write-Json (Join-Path $dir 'act.json') @{ ok = $ok; msg = $msg; at = (NowMs) } }
+# record focus minutes on the block (or task), once per timer (focusDone keeps the timer starts already counted)
+function Record-Focus($auth, $f, [int]$mins, [bool]$done) {
+    $start = [double](G $f 'start'); $id = "$(G $f 'id')"; $taskId = "$(G $f 'taskId')"; $week = "$(G $f 'week')"
+    $mark = {
+        param($b)
+        $log = @(); if ($b['focusDone']) { $log = @($b['focusDone'] | ForEach-Object { [double]$_ }) }
+        if ($log -notcontains $start) { if ($mins -gt 0) { $b['actual'] = [long](G $b 'actual') + $mins }; $b['focusDone'] = @(@($log) + $start | Select-Object -Last 5) }
+        if ($done) { $b['done'] = $true; foreach ($k in 'skipped', 'failed') { if ($b.Contains($k)) { $b.Remove($k) } } }
+    }
+    if ($id -and $week) {
+        $raw = Get-Doc $auth "weeks~$week"; $d = DocData $raw; if (-not $d) { return }
+        $b = @($d['blocks']) | Where-Object { $_ -and "$($_['id'])" -eq $id } | Select-Object -First 1
+        if (-not $b) { return }
+        & $mark $b
+        Patch-Doc $auth "weeks~$week" ([ordered]@{ p = "weeks/$week"; t = (NowMs); d = $d; del = $false }) $null
+    } elseif ($taskId) {
+        $raw = Get-Doc $auth "tasks~$taskId"; $d = DocData $raw; if (-not $d) { return }
+        & $mark $d
+        Patch-Doc $auth "tasks~$taskId" ([ordered]@{ p = "tasks/$taskId"; t = (NowMs); d = $d; del = $false }) $null
+    }
+}
+function Guess-Cat([string]$s) {
+    if ($s -match '英文|英檢|德文') { return 'lang' }
+    if ($s -match '(?i)程式|python|kibo|innoserve|apcs|自主學習|kotlin') { return 'code' }
+    if ($s -match '休息|放空|自由|散步') { return 'rest' }
+    'study'
+}
+function Do-Act([string]$b64) {
+    try {
+        $a = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) | ConvertFrom-Json
+        $auth = Get-Auth $false; if ($auth -is [string]) { Act-Result $false '請先連結步調'; return }
+        $now = [double](NowMs)
+        switch ("$($a.op)") {
+            'addTask' {
+                $id = NewId; $d = [ordered]@{ title = "$($a.title)"; minutes = [int]$a.minutes; cat = (Guess-Cat "$($a.title)"); showFrom = (Now).ToString('yyyy-MM-dd'); due = "$($a.due)"; done = $false; createdAt = (Get-Date).ToUniversalTime().ToString('o') }
+                Patch-Doc $auth "tasks~$id" ([ordered]@{ p = "tasks/$id"; t = [long]$now; d = $d; del = $false }) $null
+                Act-Result $true "已加入任務「$($a.title)」"
+            }
+            'addGoal' {
+                $id = NewId; $due = "$($a.due)"; $days = 0; if ($due) { $days = [math]::Max(1, [int](([datetime]$due) - (Now).Date).TotalDays) }
+                $d = [ordered]@{ title = "$($a.title)"; due = $due; createdAt = (Get-Date).ToUniversalTime().ToString('o'); totalDays = $days }
+                Patch-Doc $auth "goals~$id" ([ordered]@{ p = "goals/$id"; t = [long]$now; d = $d; del = $false }) $null
+                Act-Result $true "已建立目標「$($a.title)」，步驟可以在步調裡加"
+            }
+            'blockDone' {
+                $raw = Get-Doc $auth "weeks~$($a.week)"; $d = DocData $raw
+                $b = @($d['blocks']) | Where-Object { $_ -and "$($_['id'])" -eq "$($a.id)" } | Select-Object -First 1
+                if (-not $b) { Act-Result $false '找不到這個方塊，可能已經改過了'; break }
+                $b['done'] = $true; foreach ($k in 'skipped', 'failed') { if ($b.Contains($k)) { $b.Remove($k) } }
+                Patch-Doc $auth "weeks~$($a.week)" ([ordered]@{ p = "weeks/$($a.week)"; t = [long]$now; d = $d; del = $false }) $null
+                Act-Result $true "完成「$($b['name'])」"
+            }
+            default {
+                # focus timer: read the newest state first, then write only the timer fields of live/state
+                $live = DocData (Get-Doc $auth 'live~state'); $f = $null; if ($live) { $f = $live['focus'] }
+                $active = $false; if ($f) { $active = -not (Focus-At $f $(if ($f['paused']) { [double]$f['paused'] } else { $now })).finished }
+                $op = "$($a.op)"; $new = $f; $msg = ''
+                if ($op -eq 'start') {
+                    if ($active) { Act-Result $false '已經有一個專注在進行'; return }
+                    $p = @{ mode = 'split'; work = 25; brk = 10 }; if ($live -and $live['pomo']) { $pp = $live['pomo']; $p = @{ mode = "$($pp['mode'])"; work = [double]$pp['work']; brk = [double]$pp['brk'] } }
+                    $mon = [datetime]::ParseExact("$($a.week)", 'yyyy-MM-dd', $null); $hh = "$($a.start)".Split(':')
+                    $bs = [DateTimeOffset]::new($mon.AddDays([int]$a.day).AddHours([int]$hh[0]).AddMinutes([int]$hh[1])).ToUnixTimeMilliseconds()
+                    $len = [double]$a.minutes * 60000; $win = [math]::Min($len, $bs + $len - $now)
+                    $new = [ordered]@{ id = "$($a.id)"; week = "$($a.week)"; taskId = $null; name = "$($a.name)"; mode = "$($p.mode)"; phase = 'work'; round = 1; total = $len
+                        work = $p.work * 60000; brk = $p.brk * 60000; doneMs = 0; start = $now; segStart = $now; segEnd = $now; end = $now; plan = $null; paused = $null }
+                    if ($win -ge 600000) { $new.plan = Focus-Plan $win $p; $new.total = ($new.plan | Measure-Object -Sum).Sum }
+                    $s = Focus-At $new $now; $s.segEnd = $now + (Focus-SegLen $s); $new.segEnd = $s.segEnd; $new.end = Focus-Eta $s
+                    $msg = "開始專注「$($a.name)」"
+                } elseif (-not $f) { Act-Result $false '目前沒有在專注'; return }
+                elseif ($op -eq 'pause' -and -not $f['paused']) {
+                    $s = Focus-At $f $now
+                    foreach ($k in 'phase', 'round', 'segStart', 'segEnd', 'doneMs') { $f[$k] = $s[$k] }; $f['paused'] = $now; $msg = '已暫停'
+                } elseif ($op -eq 'resume' -and $f['paused']) {
+                    $dur = $now - [double]$f['paused']
+                    foreach ($k in 'start', 'segStart', 'segEnd', 'end') { $f[$k] = [double]$f[$k] + $dur }; $f['paused'] = $null; $msg = '繼續專注'
+                } elseif ($op -eq 'skip') {
+                    $s = Focus-At $f $now
+                    if ($s.phase -eq 'break') { $s.segEnd = $now; $s = Focus-At ([ordered]@{ total = $s.total; work = $s.work; brk = $s.brk; mode = $f['mode']; plan = $f['plan']; phase = $s.phase; round = $s.round; segStart = $s.segStart; segEnd = $s.segEnd; doneMs = $s.doneMs }) $now }
+                    foreach ($k in 'phase', 'round', 'segStart', 'segEnd', 'doneMs') { $f[$k] = $s[$k] }; $f['end'] = Focus-Eta $s; $msg = '跳過休息'
+                } elseif ($op -in 'stop', 'done', 'finish') {
+                    if ($op -eq 'finish' -and [double]$f['start'] -ne [double]$a.start) { return }   # someone else already ended it
+                    $t = if ($f['paused']) { [double]$f['paused'] } else { $now }
+                    $s = Focus-At $f $t; $mins = [int][math]::Round($s.workMs / 60000)
+                    Record-Focus $auth $f $mins ($op -eq 'done')
+                    $new = $null; $msg = $(if ($op -eq 'done') { "完成「$($f['name'])」，專注了 $mins 分鐘" } else { "已停止，記下 $mins 分鐘" })
+                } else { Act-Result $true ''; return }
+                Patch-Doc $auth 'live~state' ([ordered]@{ p = 'live/state'; t = [long]$now; del = $false; d = [ordered]@{ focus = $new; focusBy = 'note'; focusRev = [long]$now } }) @('p', 't', 'del', 'd.focus', 'd.focusBy', 'd.focusRev')
+                try { Save-Live (Get-Doc $auth 'live~state') } catch {}
+                Act-Result $true $msg
+            }
+        }
+        if ("$($a.op)" -in 'addTask', 'addGoal', 'blockDone', 'stop', 'done', 'finish') { Do-Sync }
+    } catch { Act-Result $false "沒有成功：$($_.Exception.Message)" }
+}
+if ($Sync -or $Live -or $Act) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; if ($Act) { Do-Act $Act } elseif ($Sync) { Do-Sync } else { Do-Live }; return }
 
 # ---------- the note ----------
 if (-not $Snapshot) {
@@ -166,19 +323,38 @@ if (-not $Snapshot) {
 }
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 
+# every theme of the app: background gradient, text, muted text, accent, second accent, dark or light
 $palettes = @{
-    default = @{ note = '#FFF3A6'; fg = '#3D3510'; sub = '#6B5E1F'; accent = '#2F62C9'; tape = '#99FFFFFF'; card = '#143D3510' }
-    night   = @{ note = '#1D2754'; fg = '#EEF1FF'; sub = '#AEB8E6'; accent = '#9DB2FF'; tape = '#559DB2FF'; card = '#22EEF1FF' }
-    sakura  = @{ note = '#FFE1E9'; fg = '#4A2832'; sub = '#8F5A69'; accent = '#DC5A7B'; tape = '#AAFFFFFF'; card = '#144A2832' }
-    ocean   = @{ note = '#D4EFFC'; fg = '#0F3346'; sub = '#3F6A82'; accent = '#0A74B4'; tape = '#AAFFFFFF'; card = '#140F3346' }
-    matcha  = @{ note = '#ECF2D4'; fg = '#2B3921'; sub = '#5E6F4E'; accent = '#4E7A38'; tape = '#99FFFFFF'; card = '#142B3921' }
-    neon    = @{ note = '#0F0F1E'; fg = '#E9FBFF'; sub = '#86A0B5'; accent = '#00E5FF'; tape = '#88FF3D81'; card = '#1A00E5FF' }
+    default  = @{ bg1 = '#FFFFFF'; bg2 = '#E8EFFA'; fg = '#1E2633'; sub = '#5B6575'; accent = '#2F62C9'; accent2 = '#4FA3F7'; dark = $false }
+    night    = @{ bg1 = '#1C2550'; bg2 = '#0A0F1F'; fg = '#EEF1FF'; sub = '#AEB8E6'; accent = '#9DB2FF'; accent2 = '#F1DD8D'; dark = $true }
+    sakura   = @{ bg1 = '#FFF7F9'; bg2 = '#FDDCE6'; fg = '#4A2832'; sub = '#8F5A69'; accent = '#DC5A7B'; accent2 = '#F59AB5'; dark = $false }
+    ocean    = @{ bg1 = '#F2FBFF'; bg2 = '#BCE3F6'; fg = '#0F3346'; sub = '#3F6A82'; accent = '#0A74B4'; accent2 = '#38BDF8'; dark = $false }
+    matcha   = @{ bg1 = '#FAFCF2'; bg2 = '#DDEBCB'; fg = '#2B3921'; sub = '#5E6F4E'; accent = '#4E7A38'; accent2 = '#84CC16'; dark = $false }
+    neon     = @{ bg1 = '#151527'; bg2 = '#06060C'; fg = '#E9FBFF'; sub = '#86A0B5'; accent = '#00E5FF'; accent2 = '#FF3D81'; dark = $true }
+    sunset   = @{ bg1 = '#FFF8F1'; bg2 = '#FFCDB8'; fg = '#3A2418'; sub = '#7F5F4C'; accent = '#E0603A'; accent2 = '#F59E0B'; dark = $false }
+    forest   = @{ bg1 = '#1B3A2B'; bg2 = '#0B1511'; fg = '#E4F1E6'; sub = '#95B09C'; accent = '#7FD18B'; accent2 = '#E8D96A'; dark = $true }
+    lavender = @{ bg1 = '#FFFDFF'; bg2 = '#E6D8FF'; fg = '#2E2542'; sub = '#695F82'; accent = '#8A63D2'; accent2 = '#F472B6'; dark = $false }
+    aurora   = @{ bg1 = '#0F2A35'; bg2 = '#050D16'; fg = '#E6F6F2'; sub = '#8FB4B4'; accent = '#5EEAD4'; accent2 = '#A78BFA'; dark = $true }
+    snow     = @{ bg1 = '#FFFFFF'; bg2 = '#D9E9F7'; fg = '#1D2B3A'; sub = '#546677'; accent = '#3B82C4'; accent2 = '#7DD3FC'; dark = $false }
+    coffee   = @{ bg1 = '#FFFAF3'; bg2 = '#E7CFAF'; fg = '#3B2A1F'; sub = '#705D4E'; accent = '#9A6A3F'; accent2 = '#D97706'; dark = $false }
+    desert   = @{ bg1 = '#FFFAF0'; bg2 = '#F4D7A2'; fg = '#3D2B17'; sub = '#75603F'; accent = '#C2641F'; accent2 = '#10B981'; dark = $false }
+    candy    = @{ bg1 = '#FFFFFF'; bg2 = '#FFD3E7'; fg = '#3A2232'; sub = '#7D5A70'; accent = '#E0559B'; accent2 = '#38BDF8'; dark = $false }
+    galaxy   = @{ bg1 = '#1F1340'; bg2 = '#0A0618'; fg = '#ECE6FF'; sub = '#A99BCF'; accent = '#C084FC'; accent2 = '#7DD3FC'; dark = $true }
+    autumn   = @{ bg1 = '#FFFAF4'; bg2 = '#F9CF9F'; fg = '#3B2216'; sub = '#7A5A45'; accent = '#C2410C'; accent2 = '#EAB308'; dark = $false }
+    rain     = @{ bg1 = '#1A2735'; bg2 = '#0D141C'; fg = '#E1EBF5'; sub = '#8EA3B8'; accent = '#7FB2E5'; accent2 = '#FDE047'; dark = $true }
+    ink      = @{ bg1 = '#FDFCF9'; bg2 = '#E4DFD3'; fg = '#1F1F1F'; sub = '#66625A'; accent = '#2B2B2B'; accent2 = '#DC2626'; dark = $false }
 }
 $catColor = @{ study = '#3A78D6'; preview = '#1F9E84'; code = '#7656D6'; lang = '#E0782D'; exam = '#D9493C'; class = '#A8733F'; swim = '#2A9CCC'; rest = '#4AA83C'; buffer = '#D4AD1C'; care = '#D4598A'; life = '#94A0AE'; school = '#6B7A8A' }
 $dayNames = '一', '二', '三', '四', '五', '六', '日'
 function ToMin([string]$t) { $p = $t.Split(':'); [int]$p[0] * 60 + [int]$p[1] }
 function HM([int]$m) { '{0:00}:{1:00}' -f ([math]::Floor($m / 60) % 24), ($m % 60) }
-function Brush([string]$c) { New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString($c)) }
+function Col([string]$c) { [System.Windows.Media.ColorConverter]::ConvertFromString($c) }
+function Brush([string]$c) { New-Object System.Windows.Media.SolidColorBrush (Col $c) }
+function Alpha([string]$c, [int]$a) { $x = Col $c; Brush ('#{0:X2}{1:X2}{2:X2}{3:X2}' -f $a, $x.R, $x.G, $x.B) }
+function Grad([string]$a, [string]$b, [double]$angle) {
+    $g = New-Object System.Windows.Media.LinearGradientBrush; $g.StartPoint = '0,0'; $g.EndPoint = $(if ($angle -gt 45) { '0,1' } else { '1,1' })
+    [void]$g.GradientStops.Add((New-Object System.Windows.Media.GradientStop (Col $a), 0)); [void]$g.GradientStops.Add((New-Object System.Windows.Media.GradientStop (Col $b), 1)); $g
+}
 
 $script:data = $null; $script:dataStamp = [datetime]::MinValue; $script:hint = ''
 function Load-Data {
@@ -197,7 +373,7 @@ function Get-Today {
     $specials = @($d.special | Where-Object { $_.date -eq $date })
     $replaced = @($specials | ForEach-Object { $_.replaces })
     $items = New-Object System.Collections.ArrayList
-    $add = { param($x, $done, $fixed) try { $s = ToMin "$($x.start)"; $e = if ($x.PSObject.Properties.Name -contains 'end' -and $x.end) { ToMin "$($x.end)" } else { $s + [int]$x.minutes }; [void]$items.Add([pscustomobject]@{ s = $s; e = $e; name = "$($x.name)"; cat = "$($x.cat)"; done = $done; fixed = $fixed }) } catch {} }
+    $add = { param($x, $done, $fixed) try { $s = ToMin "$($x.start)"; $e = if ($x.PSObject.Properties.Name -contains 'end' -and $x.end) { ToMin "$($x.end)" } else { $s + [int]$x.minutes }; [void]$items.Add([pscustomobject]@{ s = $s; e = $e; name = "$($x.name)"; cat = "$($x.cat)"; done = $done; fixed = $fixed; id = "$($x.id)"; start = "$($x.start)"; minutes = [int]$x.minutes; day = $dayIdx }) } catch {} }
     foreach ($f in @($d.fixed)) {
         if ($null -eq $f -or $f.day -ne $dayIdx -or $replaced -contains $f.id -or $skips -contains $f.id) { continue }
         if ($hol -and ($f.cat -in 'school', 'care' -or ($f.cat -eq 'life' -and (ToMin "$($f.start)") -lt 1080))) { continue }
@@ -207,140 +383,255 @@ function Get-Today {
     foreach ($b in $blocks) { if ($null -ne $b -and $b.day -eq $dayIdx -and -not $b.skipped) { & $add $b ([bool]$b.done) $false } }
     $weekEnd = $now.Date.AddDays(6 - $dayIdx).ToString('yyyy-MM-dd')
     $tasks = @($d.tasks | Where-Object { $_ -and "$($_.showFrom)" -le $weekEnd } | Sort-Object { if ($_.due) { $_.due } else { '9999' } })
-    [pscustomobject]@{ now = $now; nowMin = $now.Hour * 60 + $now.Minute; items = @($items | Sort-Object s); tasks = $tasks; holiday = $hol; noPlan = (-not $thisWeek -or -not $d.hasWeek) }
+    [pscustomobject]@{ now = $now; nowMin = $now.Hour * 60 + $now.Minute; items = @($items | Sort-Object s); tasks = $tasks; holiday = $hol; noPlan = (-not $thisWeek -or -not $d.hasWeek); week = $key }
 }
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="步調便利貼" Width="330" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="False" FontFamily="Microsoft JhengHei UI">
-  <Grid Margin="14,16,14,18">
-    <Border x:Name="Shadow" CornerRadius="4,4,22,4" Margin="3,5,-3,-5" Background="#33000000"/>
-    <Border x:Name="Note" CornerRadius="4,4,22,4" Padding="18,22,18,14">
-      <StackPanel>
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
-          <TextBlock x:Name="Clock" FontSize="32" FontWeight="Bold" FontFamily="Consolas"/>
-          <TextBlock x:Name="DateText" FontSize="13" Margin="10,0,0,6" VerticalAlignment="Bottom"/>
-        </StackPanel>
-        <TextBlock x:Name="Holiday" FontSize="12" FontWeight="Bold" Margin="0,4,0,0" Visibility="Collapsed"/>
-        <Border x:Name="FocusCard" CornerRadius="12" Padding="14,11" Margin="0,10,0,0" Visibility="Collapsed">
-          <StackPanel>
-            <TextBlock x:Name="FLabel" FontSize="11" FontWeight="Bold" Foreground="#E6FFFFFF"/>
-            <TextBlock x:Name="FName" FontSize="16" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,2,0,0"/>
-            <TextBlock x:Name="FRound" FontSize="11.5" FontWeight="Bold" Foreground="#E6FFFFFF" Margin="0,3,0,0"/>
-            <TextBlock x:Name="FTime" FontSize="40" FontWeight="Bold" FontFamily="Consolas" Foreground="White" Margin="0,2,0,2"/>
-            <Border Height="5" CornerRadius="3" Background="#44FFFFFF"><Border x:Name="FBar" HorizontalAlignment="Left" CornerRadius="3" Background="White" Width="0"/></Border>
-            <TextBlock x:Name="FAll" FontSize="11" Foreground="#E6FFFFFF" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        Title="步調便利貼" Width="344" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="False" FontFamily="Microsoft JhengHei UI" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style x:Key="Pill" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="12,0"/><Setter Property="MinHeight" Value="32"/><Setter Property="Margin" Value="0"/><Setter Property="FontSize" Value="12.5"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="B" CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True" RenderTransformOrigin="0.5,0.5">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.88"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="0.96" ScaleY="0.96"/></Setter.Value></Setter></Trigger>
+        </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Grid x:Name="Root" Margin="12,12,12,18">
+    <Grid.RenderTransform><TranslateTransform x:Name="Slide" Y="0"/></Grid.RenderTransform>
+    <Border x:Name="Note" CornerRadius="20" BorderThickness="1">
+      <Border.Effect><DropShadowEffect x:Name="NoteShadow" BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.28"/></Border.Effect>
+      <Grid>
+        <Border x:Name="Glow" CornerRadius="20" Height="140" VerticalAlignment="Top" IsHitTestVisible="False"/>
+        <StackPanel Margin="16,14,16,12">
+          <DockPanel x:Name="Head" Background="Transparent">
+            <Button x:Name="FoldAll" DockPanel.Dock="Right" Style="{StaticResource Pill}" Width="32" Height="32" Padding="0" VerticalAlignment="Top" ToolTip="收起／展開">
+              <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><RotateTransform x:Name="FoldRot" Angle="0"/></TextBlock.RenderTransform></TextBlock>
+            </Button>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+              <TextBlock x:Name="Clock" FontSize="34" FontWeight="Bold" FontFamily="Segoe UI Semibold"/>
+              <StackPanel Margin="10,0,0,5" VerticalAlignment="Bottom">
+                <TextBlock x:Name="DateText" FontSize="12.5" FontWeight="Bold"/>
+                <TextBlock x:Name="Brand" Text="步調 · PACE" FontSize="9.5" FontWeight="Bold" Opacity="0.75"/>
+              </StackPanel>
+            </StackPanel>
+          </DockPanel>
+          <Border x:Name="Accent" Height="3" CornerRadius="2" Margin="0,8,0,0" HorizontalAlignment="Left" Width="64"/>
+          <TextBlock x:Name="Holiday" FontSize="12" FontWeight="Bold" Margin="0,8,0,0" Visibility="Collapsed"/>
+          <Border x:Name="FocusCard" CornerRadius="16" Padding="14,12" Margin="0,12,0,0" Visibility="Collapsed">
+            <Border.Effect><DropShadowEffect x:Name="FocusGlow" BlurRadius="20" ShadowDepth="0" Opacity="0.45"/></Border.Effect>
+            <StackPanel>
+              <DockPanel>
+                <TextBlock x:Name="FRound" DockPanel.Dock="Right" FontSize="11" FontWeight="Bold" Foreground="#DDFFFFFF" VerticalAlignment="Center"/>
+                <TextBlock x:Name="FLabel" FontSize="11" FontWeight="Bold" Foreground="#EEFFFFFF"/>
+              </DockPanel>
+              <TextBlock x:Name="FName" FontSize="15" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,3,0,0"/>
+              <TextBlock x:Name="FTime" FontSize="42" FontWeight="Bold" FontFamily="Segoe UI Semibold" Foreground="White" Margin="0,0,0,4"/>
+              <Grid Height="6"><Border CornerRadius="3" Background="#40FFFFFF"/><Border x:Name="FBar" HorizontalAlignment="Left" CornerRadius="3" Background="White" Width="0"/></Grid>
+              <TextBlock x:Name="FAll" FontSize="11" Foreground="#E6FFFFFF" Margin="0,7,0,0" TextWrapping="Wrap"/>
+              <UniformGrid x:Name="FActs" Rows="1" Margin="-3,12,-3,0"/>
+            </StackPanel>
+          </Border>
+          <Border x:Name="NowCard" CornerRadius="16" Margin="0,10,0,0" ClipToBounds="True">
+            <DockPanel>
+              <Border x:Name="NowStrip" DockPanel.Dock="Left" Width="5"/>
+              <StackPanel Margin="12,10,12,11">
+                <TextBlock x:Name="NowLabel" FontSize="10.5" FontWeight="Bold"/>
+                <TextBlock x:Name="NowName" FontSize="17" FontWeight="Bold" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                <TextBlock x:Name="NowLeft" FontSize="11.5" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                <Grid x:Name="NowBarBox" Height="4" Margin="0,8,0,0"><Border x:Name="NowTrack" CornerRadius="2"/><Border x:Name="NowBar" HorizontalAlignment="Left" CornerRadius="2" Width="0"/></Grid>
+                <UniformGrid x:Name="NowActs" Rows="1" Margin="-3,10,-3,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <StackPanel x:Name="Body">
+            <StackPanel.LayoutTransform><ScaleTransform x:Name="BodyScale" ScaleY="1"/></StackPanel.LayoutTransform>
+            <DockPanel x:Name="NextHead" Margin="2,14,2,6" Background="Transparent" Cursor="Hand">
+              <TextBlock x:Name="NextChev" DockPanel.Dock="Right" Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><RotateTransform x:Name="NextRot"/></TextBlock.RenderTransform></TextBlock>
+              <StackPanel Orientation="Horizontal"><TextBlock x:Name="NextTitle" Text="今天接下來" FontSize="12" FontWeight="Bold"/><Border x:Name="NextBadge" CornerRadius="8" Padding="6,0" Margin="7,0,0,0"><TextBlock x:Name="NextCount" FontSize="10.5" FontWeight="Bold"/></Border></StackPanel>
+            </DockPanel>
+            <StackPanel x:Name="NextList"><StackPanel.LayoutTransform><ScaleTransform x:Name="NextScale" ScaleY="1"/></StackPanel.LayoutTransform></StackPanel>
+            <DockPanel x:Name="TaskHead" Margin="2,12,2,6" Background="Transparent" Cursor="Hand">
+              <TextBlock x:Name="TaskChev" DockPanel.Dock="Right" Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><RotateTransform x:Name="TaskRot"/></TextBlock.RenderTransform></TextBlock>
+              <StackPanel Orientation="Horizontal"><TextBlock x:Name="TaskTitle" Text="這週任務" FontSize="12" FontWeight="Bold"/><Border x:Name="TaskBadge" CornerRadius="8" Padding="6,0" Margin="7,0,0,0"><TextBlock x:Name="TaskCount" FontSize="10.5" FontWeight="Bold"/></Border></StackPanel>
+            </DockPanel>
+            <StackPanel x:Name="TaskList"><StackPanel.LayoutTransform><ScaleTransform x:Name="TaskScale" ScaleY="1"/></StackPanel.LayoutTransform></StackPanel>
+            <Border x:Name="AddBox" CornerRadius="14" Margin="0,14,0,0" Padding="5" BorderThickness="1">
+              <DockPanel>
+                <Button x:Name="AddMode" DockPanel.Dock="Left" Style="{StaticResource Pill}" MinHeight="30" Padding="10,0" ToolTip="切換：任務／目標"><StackPanel Orientation="Horizontal"><TextBlock x:Name="AddModeIcon" Text="&#xE73A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="AddModeText" Text="任務" VerticalAlignment="Center"/><TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="8" Margin="5,1,0,0" VerticalAlignment="Center" Opacity="0.7"/></StackPanel></Button>
+                <Button x:Name="AddGo" DockPanel.Dock="Right" Style="{StaticResource Pill}" Width="30" Height="30" MinHeight="30" Padding="0" Margin="6,0,0,0" ToolTip="加入"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13"/></Button>
+                <Grid>
+                  <TextBox x:Name="AddText" BorderThickness="0" Background="Transparent" FontSize="12.5" VerticalContentAlignment="Center" Padding="2,3"/>
+                  <TextBlock x:Name="AddHint" Text="想到什麼？例：英文單字 30分 12/20" FontSize="12" Margin="5,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.6"/>
+                </Grid>
+              </DockPanel>
+            </Border>
           </StackPanel>
-        </Border>
-        <Border x:Name="NowCard" CornerRadius="10" Padding="12,9" Margin="0,10,0,0">
-          <StackPanel>
-            <TextBlock x:Name="NowLabel" FontSize="11" FontWeight="Bold" Opacity="0.75"/>
-            <TextBlock x:Name="NowName" FontSize="18" FontWeight="Bold" TextWrapping="Wrap" Margin="0,2,0,0"/>
-            <TextBlock x:Name="NowLeft" FontSize="12" Margin="0,3,0,0" Opacity="0.8" TextWrapping="Wrap"/>
-          </StackPanel>
-        </Border>
-        <StackPanel x:Name="Body">
-          <TextBlock Text="今天接下來" FontSize="12" FontWeight="Bold" Margin="0,12,0,4" x:Name="NextTitle"/>
-          <StackPanel x:Name="NextList"/>
-          <TextBlock Text="這週任務" FontSize="12" FontWeight="Bold" Margin="0,12,0,4" x:Name="TaskTitle"/>
-          <StackPanel x:Name="TaskList"/>
+          <TextBlock x:Name="Foot" FontSize="10" Margin="0,12,0,0" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Opacity="0.85"/>
         </StackPanel>
-        <TextBlock x:Name="Foot" FontSize="10.5" Margin="0,12,0,0" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
-      </StackPanel>
-    </Border>
-    <Border x:Name="Tape" Width="104" Height="24" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,-12,0,0">
-      <Border.RenderTransform><RotateTransform Angle="-3" CenterX="52" CenterY="12"/></Border.RenderTransform>
+      </Grid>
     </Border>
   </Grid>
 </Window>
 '@
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-$ui = @{}; foreach ($n in 'FocusCard', 'FLabel', 'FName', 'FRound', 'FTime', 'FBar', 'FAll', 'Note', 'Tape', 'Clock', 'DateText', 'Holiday', 'NowCard', 'NowLabel', 'NowName', 'NowLeft', 'Body', 'NextTitle', 'NextList', 'TaskTitle', 'TaskList', 'Foot') { $ui[$n] = $win.FindName($n) }
+$ui = @{}; foreach ($n in 'Root', 'Slide', 'Note', 'NoteShadow', 'Glow', 'Head', 'FoldAll', 'FoldRot', 'Clock', 'DateText', 'Brand', 'Accent', 'Holiday', 'FocusCard', 'FocusGlow', 'FLabel', 'FName', 'FRound', 'FTime', 'FBar', 'FAll', 'FActs',
+        'NowCard', 'NowStrip', 'NowLabel', 'NowName', 'NowLeft', 'NowBarBox', 'NowTrack', 'NowBar', 'NowActs', 'Body', 'BodyScale', 'NextHead', 'NextChev', 'NextRot', 'NextTitle', 'NextBadge', 'NextCount', 'NextList', 'NextScale',
+        'TaskHead', 'TaskChev', 'TaskRot', 'TaskTitle', 'TaskBadge', 'TaskCount', 'TaskList', 'TaskScale', 'AddBox', 'AddMode', 'AddGo', 'AddText', 'AddHint', 'Foot') { $ui[$n] = $win.FindName($n) }
 
+# ---------- animation helpers ----------
+function Ease { $e = New-Object System.Windows.Media.Animation.CubicEase; $e.EasingMode = 'EaseOut'; $e }
+function Anim($target, $prop, [double]$to, [int]$ms) {
+    $a = New-Object System.Windows.Media.Animation.DoubleAnimation; $a.To = $to; $a.Duration = [TimeSpan]::FromMilliseconds($ms); $a.EasingFunction = (Ease)
+    $target.BeginAnimation($prop, $a)
+}
+# fold or unfold a section: its height shrinks smoothly (a layout scale), it fades, and the arrow turns
+function Fold($scale, $panel, $rot, [bool]$open, [bool]$instant) {
+    if ($instant) {
+        $scale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $null); $scale.ScaleY = $(if ($open) { 1 } else { 0 })
+        $panel.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null); $panel.Opacity = $(if ($open) { 1 } else { 0 })
+        if ($rot) { $rot.BeginAnimation([System.Windows.Media.RotateTransform]::AngleProperty, $null); $rot.Angle = $(if ($open) { 0 } else { -90 }) }
+        return
+    }
+    $ms = 280
+    Anim $scale ([System.Windows.Media.ScaleTransform]::ScaleYProperty) $(if ($open) { 1 } else { 0 }) $ms
+    Anim $panel ([System.Windows.UIElement]::OpacityProperty) $(if ($open) { 1 } else { 0 }) $ms
+    if ($rot) { Anim $rot ([System.Windows.Media.RotateTransform]::AngleProperty) $(if ($open) { 0 } else { -90 }) $ms }
+}
+$uiPath = Join-Path $dir 'ui.json'
+$script:fold = @{ all = $false; next = $false; tasks = $false }
+$saved = Read-Json $uiPath; if ($saved) { foreach ($k in 'all', 'next', 'tasks') { if ($saved.PSObject.Properties.Name -contains $k) { $script:fold[$k] = [bool]$saved.$k } } }
+function Apply-Folds([bool]$instant) {
+    Fold $ui.BodyScale $ui.Body $ui.FoldRot (-not $script:fold.all) $instant
+    Fold $ui.NextScale $ui.NextList $ui.NextRot (-not $script:fold.next) $instant
+    Fold $ui.TaskScale $ui.TaskList $ui.TaskRot (-not $script:fold.tasks) $instant
+}
+function Toggle-Fold([string]$k) { $script:fold[$k] = -not $script:fold[$k]; Write-Json $uiPath $script:fold; Apply-Folds $false }
+
+function New-Btn([string]$icon, [string]$text, $bg, $fg, [string]$glow, [scriptblock]$onClick) {
+    $b = New-Object System.Windows.Controls.Button; $b.Style = $win.FindResource('Pill'); $b.Background = $bg; $b.Foreground = $fg; $b.Margin = '3,0'; $b.Padding = '8,0'; $b.MinHeight = 34
+    $sp = New-Object System.Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'; $sp.HorizontalAlignment = 'Center'
+    $i = New-Object System.Windows.Controls.TextBlock; $i.Text = $icon; $i.FontFamily = 'Segoe Fluent Icons, Segoe MDL2 Assets'; $i.FontSize = 12; $i.VerticalAlignment = 'Center'; $i.Margin = $(if ($text) { '0,0,6,0' } else { '0' }); [void]$sp.Children.Add($i)
+    if ($text) { $l = New-Object System.Windows.Controls.TextBlock; $l.Text = $text; $l.VerticalAlignment = 'Center'; [void]$sp.Children.Add($l) }
+    $b.Content = $sp
+    if ($glow) { $e = New-Object System.Windows.Media.Effects.DropShadowEffect; $e.Color = Col $glow; $e.BlurRadius = 12; $e.ShadowDepth = 2; $e.Direction = 270; $e.Opacity = 0.35; $b.Effect = $e }
+    $b.Add_Click($onClick); $b
+}
+$IC = @{ play = [string][char]0xE768; pause = [string][char]0xE769; stop = [string][char]0xE71A; check = [string][char]0xE73E; next = [string][char]0xE893 }
 function Add-Row($panel, [string]$dot, [string]$left, [string]$right, $p, [bool]$strike) {
-    $b = New-Object System.Windows.Controls.Border; $b.CornerRadius = 8; $b.Padding = '9,5'; $b.Margin = '0,0,0,4'; $b.Background = Brush $p.card
+    $b = New-Object System.Windows.Controls.Border; $b.CornerRadius = 11; $b.Padding = '10,6'; $b.Margin = '0,0,0,5'
+    $b.Background = $(if ($p.dark) { Alpha '#FFFFFF' 0x14 } else { Alpha '#FFFFFF' 0x9C }); $b.BorderBrush = Alpha $p.accent 0x22; $b.BorderThickness = 1
     $g = New-Object System.Windows.Controls.DockPanel
-    $e = New-Object System.Windows.Shapes.Ellipse; $e.Width = 8; $e.Height = 8; $e.Fill = Brush $dot; $e.Margin = '0,0,8,0'; $e.VerticalAlignment = 'Center'
+    $e = New-Object System.Windows.Controls.Border; $e.Width = 4; $e.Height = 16; $e.CornerRadius = 2; $e.Background = Brush $dot; $e.Margin = '0,0,9,0'; $e.VerticalAlignment = 'Center'
     [System.Windows.Controls.DockPanel]::SetDock($e, 'Left'); [void]$g.Children.Add($e)
     if ($left) {
-        $t1 = New-Object System.Windows.Controls.TextBlock; $t1.Text = $left; $t1.FontFamily = 'Consolas'; $t1.FontSize = 12; $t1.Width = 92; $t1.Foreground = Brush $p.sub; $t1.VerticalAlignment = 'Center'
+        $t1 = New-Object System.Windows.Controls.TextBlock; $t1.Text = $left; $t1.FontFamily = 'Segoe UI'; $t1.FontSize = 11.5; $t1.Width = 82; $t1.Foreground = Brush $p.sub; $t1.VerticalAlignment = 'Center'
         [System.Windows.Controls.DockPanel]::SetDock($t1, 'Left'); [void]$g.Children.Add($t1)
     }
-    $t2 = New-Object System.Windows.Controls.TextBlock; $t2.Text = $right; $t2.FontSize = 13; $t2.TextWrapping = 'Wrap'; $t2.Foreground = Brush $p.fg
-    if ($strike) { $t2.TextDecorations = [System.Windows.TextDecorations]::Strikethrough; $t2.Opacity = 0.55 }
-    [void]$g.Children.Add($t2); $b.Child = $g; [void]$panel.Children.Add($b)
+    $t2 = New-Object System.Windows.Controls.TextBlock; $t2.Text = $right; $t2.FontSize = 12.5; $t2.TextWrapping = 'Wrap'; $t2.Foreground = Brush $p.fg; $t2.VerticalAlignment = 'Center'
+    if ($strike) { $t2.TextDecorations = [System.Windows.TextDecorations]::Strikethrough; $t2.Opacity = 0.5 }
+    [void]$g.Children.Add($t2); $b.Child = $g
+    $b.Add_MouseEnter({ param($s) $s.BorderBrush = Alpha $script:palette.accent 0x66 }); $b.Add_MouseLeave({ param($s) $s.BorderBrush = Alpha $script:palette.accent 0x22 })
+    [void]$panel.Children.Add($b)
 }
 
-# the running focus timer, worked out from the times the website saved (same rules as the website's timer)
+# the running focus timer, worked out from the times the website or the note saved
 function Get-FocusView {
     $l = Read-Json $livePath
     if (-not $l -or -not $l.d -or -not $l.d.focus) { return $null }
-    $f = $l.d.focus
-    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $f = $l.d.focus; $nowMs = [double](NowMs)
     $paused = $f.paused -and [double]$f.paused -gt 0
     $t = if ($paused) { [double]$f.paused } else { $nowMs }
-    $plan = @(); if ($f.plan) { $plan = @($f.plan | ForEach-Object { [double]$_ }) }
-    $total = [double]$f.total; $work = [double]$f.work; $brk = [double]$f.brk; $single = "$($f.mode)" -eq 'single'
-    $phase = "$($f.phase)"; $round = [int]$f.round; $segStart = [double]$f.segStart; $segEnd = [double]$f.segEnd; $done = [double]$f.doneMs
-    $segLen = { param($r) $left = $total - $done; $b = if ($plan.Count) { if ($r -le $plan.Count) { $plan[$r - 1] } else { $left } } elseif ($single) { $total } else { $work }; [math]::Min($b, $left) }
-    $guard = 0
-    while ($t -ge $segEnd -and $guard -lt 200) {
-        $guard++
-        if ($phase -eq 'work') {
-            $done += $segEnd - $segStart
-            if ($done -ge $total - 1000) { return $null }   # finished
-            $phase = 'break'; $segStart = $segEnd; $segEnd = $segStart + $brk
-        } else { $round++; $phase = 'work'; $segStart = $segEnd; $segEnd = $segStart + (& $segLen $round) }
-    }
-    $workMs = $done + $(if ($phase -eq 'work') { [math]::Max(0, [math]::Min($t, $segEnd) - $segStart) } else { 0 })
-    $rounds = if ($plan.Count) { $plan.Count } elseif ($single) { 1 } else { [math]::Ceiling($total / $work) }
-    # when it all ends
-    $eta = $segEnd
-    if ($plan.Count) { for ($r = $round + 1; $r -le $plan.Count; $r++) { $eta += $(if ($phase -eq 'break' -and $r -eq $round + 1) { 0 } else { $brk }) + $plan[$r - 1] } }
-    else { $left = $total - $done - $(if ($phase -eq 'work') { $segEnd - $segStart } else { 0 }); while ($left -gt 0) { $w = [math]::Min($(if ($single) { $total } else { $work }), $left); $eta += $brk + $w; $left -= $w } }
-    if ($paused) { $eta += $nowMs - $t }
-    [pscustomobject]@{ name = "$($f.name)"; phase = $phase; round = $round; rounds = $rounds; single = $single; paused = $paused
-        left = [math]::Max(0, $segEnd - $t); seg = [math]::Max(1, $segEnd - $segStart); workMs = $workMs; total = $total; brk = $brk
+    $s = Focus-At $f $t
+    if ($s.finished) { return [pscustomobject]@{ finished = $true; start = [double]$f.start; endedAgo = $nowMs - $s.segStart; openUntil = [double]$l.d.openUntil } }
+    $eta = (Focus-Eta $s) + $(if ($paused) { $nowMs - $t } else { 0 })
+    [pscustomobject]@{ finished = $false; name = "$($f.name)"; phase = $s.phase; round = $s.round; rounds = $s.rounds; single = $s.single; paused = $paused
+        left = [math]::Max(0.0, $s.segEnd - $t); seg = [math]::Max(1, $s.segEnd - $s.segStart); workMs = $s.workMs; total = $s.total; brk = $s.brk; start = [double]$f.start
         eta = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$eta).LocalDateTime }
 }
+$script:focusSig = ''
 function Render-Focus($p) {
+    if (-not $p) { return }
     $v = if ($script:linkedOk) { Get-FocusView } else { $null }
+    if ($v -and $v.finished) {
+        # time is up and the website is closed: the note ends it and records the minutes (the website does it itself when open)
+        if ($v.endedAgo -gt 60000 -and $v.openUntil -lt (NowMs) -and -not $script:actWorker) { Start-Act @{ op = 'finish'; start = $v.start } }
+        $v = $null
+    }
     $script:focusOn = [bool]$v
-    if (-not $v) { $ui.FocusCard.Visibility = 'Collapsed'; return }
-    $ui.FocusCard.Visibility = 'Visible'
+    if (-not $v) { if ($ui.FocusCard.Visibility -eq 'Visible') { $ui.FocusCard.Visibility = 'Collapsed'; $script:focusSig = '' }; return }
     $brk = $v.phase -eq 'break'
-    $ui.FocusCard.Background = Brush $(if ($brk) { '#2E6B3F' } else { $p.accent })
-    $ui.FLabel.Text = $(if ($v.paused) { if ($brk) { '休息已暫停' } else { '專注已暫停' } } elseif ($brk) { "休息 $([math]::Round($v.brk / 60000)) 分鐘" } else { '專注中' })
+    $sig = "$brk|$($v.paused)|$($p.accent)"
+    if ($sig -ne $script:focusSig) {
+        $script:focusSig = $sig
+        $ui.FocusCard.Background = $(if ($brk) { Grad '#2E8B57' '#1F6B45' 60 } else { Grad $p.accent $p.accent2 30 })
+        $ui.FocusGlow.Color = Col $(if ($brk) { '#2E8B57' } else { $p.accent })
+        $ui.FActs.Children.Clear()
+        $on = if ($p.dark -and -not $brk) { $p.bg2 } else { '#FFFFFF' }
+        foreach ($n in 'FLabel', 'FName', 'FRound', 'FTime', 'FAll') { $ui[$n].Foreground = Brush $on }; $ui.FBar.Background = Brush $on
+        $pb = Alpha $on 0x2E; $pf = Brush $on; $main = Brush $(if ($brk) { '#1F6B45' } elseif ($p.dark) { $p.fg } else { $p.accent })
+        if ($v.paused) { [void]$ui.FActs.Children.Add((New-Btn $IC.play '繼續' $pb $pf '' { Start-Act @{ op = 'resume' } })) } else { [void]$ui.FActs.Children.Add((New-Btn $IC.pause '暫停' $pb $pf '' { Start-Act @{ op = 'pause' } })) }
+        if ($brk -and -not $v.paused) { [void]$ui.FActs.Children.Add((New-Btn $IC.next '跳過' $pb $pf '' { Start-Act @{ op = 'skip' } })) }
+        $done = New-Btn $IC.check '完成' (Brush $on) $main '#000000' { Start-Act @{ op = 'done' } }; $done.Effect.Opacity = 0.18; [void]$ui.FActs.Children.Add($done)
+        [void]$ui.FActs.Children.Add((New-Btn $IC.stop '停止' $pb $pf '' { Start-Act @{ op = 'stop' } }))
+        # a slow breathing glow while the timer runs
+        if ($v.paused) { $ui.FocusGlow.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::OpacityProperty, $null); $ui.FocusGlow.Opacity = 0.15 }
+        else {
+            $a = New-Object System.Windows.Media.Animation.DoubleAnimation; $a.From = 0.25; $a.To = 0.75; $a.Duration = [TimeSpan]::FromSeconds(2.2); $a.AutoReverse = $true; $a.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+            $ui.FocusGlow.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::OpacityProperty, $a)
+        }
+    }
+    if ($ui.FocusCard.Visibility -ne 'Visible') { $ui.FocusCard.Opacity = 0; $ui.FocusCard.Visibility = 'Visible'; Anim $ui.FocusCard ([System.Windows.UIElement]::OpacityProperty) 1 350 }
+    $ui.FLabel.Text = $(if ($v.paused) { if ($brk) { '休息已暫停' } else { '專注已暫停' } } elseif ($brk) { "休息 $([math]::Round($v.brk / 60000)) 分鐘・起來動一動" } else { '專注中' })
     $ui.FName.Text = $v.name
-    $ui.FRound.Text = $(if ($v.single) { '不分割・' } else { "第 $($v.round) / $($v.rounds) 輪・" }) + $(if ($v.paused) { '已暫停' } elseif ($brk) { '休息中' } else { '專注中' })
+    $ui.FRound.Text = $(if ($v.single) { '不分割' } else { "第 $($v.round) / $($v.rounds) 輪" })
     $sec = [math]::Floor($v.left / 1000); $ui.FTime.Text = '{0:00}:{1:00}' -f [math]::Floor($sec / 60), ($sec % 60)
-    $ui.FBar.Width = [math]::Max(0, 262 * (1 - $v.left / $v.seg))
-    $ui.FAll.Text = "整體進度 $([math]::Floor($v.workMs / 60000)) / $([math]::Round($v.total / 60000)) 分鐘（$([math]::Min(100, [math]::Round($v.workMs / $v.total * 100)))%）・預計 $($v.eta.ToString('HH:mm')) 結束"
+    $full = [math]::Max(200, $ui.FocusCard.ActualWidth - 28); $w = [math]::Max(0.0, $full * (1 - $v.left / $v.seg))
+    if ($Snapshot) { $ui.FBar.Width = $w } else { Anim $ui.FBar ([System.Windows.FrameworkElement]::WidthProperty) $w 600 }
+    $ui.FAll.Text = "只算專注 $([math]::Floor($v.workMs / 60000)) / $([math]::Round($v.total / 60000)) 分鐘（$([math]::Min(100, [math]::Round($v.workMs / $v.total * 100)))%）・預計 $($v.eta.ToString('HH:mm')) 結束"
 }
 
+$script:listSig = ''
 function Render {
     Load-Data
     $st = Read-Json $statusPath; $state = if ($st) { "$($st.state)" } else { '' }
     $linked = Test-Path $linkPath
     $skinName = if ($Skin) { $Skin } elseif ($script:data -and $script:data.skin) { "$($script:data.skin)" } else { 'default' }
     $p = $palettes[$skinName]; if (-not $p) { $p = $palettes.default }
-    $ui.Note.Background = Brush $p.note; $ui.Tape.Background = Brush $p.tape
-    foreach ($n in 'Clock', 'NowName', 'NextTitle', 'TaskTitle') { $ui[$n].Foreground = Brush $p.fg }
-    foreach ($n in 'DateText', 'NowLeft', 'Foot') { $ui[$n].Foreground = Brush $p.sub }
-    $ui.Holiday.Foreground = Brush $p.accent
-    $ui.NextList.Children.Clear(); $ui.TaskList.Children.Clear()
+    $script:palette = $p; $script:linkedOk = $linked -and $state -ne 'relink'
+    # theme
+    $ui.Note.Background = Grad $p.bg1 $p.bg2 70; $ui.Note.BorderBrush = Alpha $p.accent 0x40
+    $rg = New-Object System.Windows.Media.RadialGradientBrush; $rg.Center = '0.9,0'; $rg.GradientOrigin = '0.9,0'; $rg.RadiusX = 0.75; $rg.RadiusY = 1.2
+    [void]$rg.GradientStops.Add((New-Object System.Windows.Media.GradientStop (Col $p.accent2), 0)); [void]$rg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Colors]::Transparent), 1))
+    $ui.Glow.Background = $rg; $ui.Glow.Opacity = $(if ($p.dark) { 0.32 } else { 0.26 })
+    $ui.NoteShadow.Color = Col $(if ($p.dark) { '#000000' } else { $p.accent })
+    $ui.Accent.Background = Grad $p.accent $p.accent2 0
+    foreach ($n in 'Clock', 'NowName', 'NextTitle', 'TaskTitle', 'NextChev', 'TaskChev') { $ui[$n].Foreground = Brush $p.fg }
+    foreach ($n in 'DateText', 'NowLeft', 'Foot', 'AddHint') { $ui[$n].Foreground = Brush $p.sub }
+    $ui.Brand.Foreground = Brush $p.accent; $ui.Holiday.Foreground = Brush $p.accent
+    foreach ($n in 'NextBadge', 'TaskBadge') { $ui[$n].Background = Alpha $p.accent 0x26 }; foreach ($n in 'NextCount', 'TaskCount') { $ui[$n].Foreground = Brush $p.accent }
+    $ui.FoldAll.Background = Alpha $p.accent 0x1A; $ui.FoldAll.Foreground = Brush $p.accent
+    $ui.AddBox.Background = $(if ($p.dark) { Alpha '#FFFFFF' 0x12 } else { Alpha '#FFFFFF' 0xB0 }); $ui.AddBox.BorderBrush = Alpha $p.accent 0x44
+    $ui.AddText.Foreground = Brush $p.fg; $ui.AddText.CaretBrush = Brush $p.accent
+    $ui.AddMode.Background = Alpha $p.accent 0x1C; $ui.AddMode.Foreground = Brush $p.accent
+    $ui.AddGo.Background = Brush $p.accent; $ui.AddGo.Foreground = Brush $(if ($p.dark) { $p.bg2 } else { '#FFFFFF' })
+    $ui.NowCard.Background = $(if ($p.dark) { Alpha '#FFFFFF' 0x16 } else { Alpha '#FFFFFF' 0xC8 }); $ui.NowLabel.Foreground = Brush $p.accent
+    $ui.NowTrack.Background = Alpha $p.accent 0x22
     $now = Now
     $ui.Clock.Text = $now.ToString('HH:mm')
     $ui.DateText.Text = "週$($dayNames[([int]$now.DayOfWeek + 6) % 7])・$($now.Month)/$($now.Day)"
-    $ui.NowCard.Background = Brush $p.card; $ui.NowLabel.Foreground = Brush $p.sub
-    $script:palette = $p; $script:linkedOk = $linked -and $state -ne 'relink'
     Render-Focus $p
+    $ui.NowActs.Children.Clear(); $ui.NowActs.Visibility = 'Collapsed'; $ui.NowBarBox.Visibility = 'Collapsed'; $ui.NowStrip.Background = Grad $p.accent $p.accent2 60
     if (-not $linked -or $state -eq 'relink' -or -not $script:data) {
         $ui.Body.Visibility = 'Collapsed'; $ui.Holiday.Visibility = 'Collapsed'
         if (-not $linked) { $ui.NowLabel.Text = '還沒連結步調'; $ui.NowName.Text = '等你按「連結」'; $ui.NowLeft.Text = '打開步調網站的「便利貼」頁，按「連結桌面便利貼」，這裡就會自動出現你的行程。' }
         elseif ($state -eq 'relink') { $ui.NowLabel.Text = '需要重新連結'; $ui.NowName.Text = '登入過期了'; $ui.NowLeft.Text = '打開步調網站的「便利貼」頁，再按一次「連結桌面便利貼」就好。' }
-        elseif ($state -eq 'offline') { $ui.NowLabel.Text = '連不上網路'; $ui.NowName.Text = '稍後會再試'; $ui.NowLeft.Text = '點一下可以馬上重試。' }
+        elseif ($state -eq 'offline') { $ui.NowLabel.Text = '連不上網路'; $ui.NowName.Text = '稍後會再試'; $ui.NowLeft.Text = '點時間可以馬上重試。' }
         else { $ui.NowLabel.Text = '步調'; $ui.NowName.Text = '同步中…'; $ui.NowLeft.Text = '' }
         $ui.Foot.Text = $(if ($script:hint) { $script:hint } else { '右鍵有更多選項' }); return
     }
@@ -350,19 +641,37 @@ function Render {
     $cur = @($t.items | Where-Object { $_.s -le $t.nowMin -and $t.nowMin -lt $_.e }) | Select-Object -Last 1
     if ($cur) {
         $c = $catColor["$($cur.cat)"]; if (-not $c) { $c = $p.accent }
-        $ui.NowCard.Background = Brush ('#33' + $c.Substring(1)); $ui.NowLabel.Foreground = Brush $p.fg
+        $ui.NowStrip.Background = Brush $c
         $ui.NowLabel.Text = '現在'; $ui.NowName.Text = ($(if ($cur.done) { '✓ ' } else { '' }) + $cur.name)
-        $ui.NowLeft.Text = "到 $(HM $cur.e)・還有 $($cur.e - $t.nowMin) 分鐘"
-    } else { $ui.NowLabel.Text = '現在'; $ui.NowName.Text = '空檔'; $ui.NowLeft.Text = '' }
-    $next = @($t.items | Where-Object { $_.s -gt $t.nowMin }) | Select-Object -First 6
-    if ($next.Count) { foreach ($i in $next) { $c = $catColor["$($i.cat)"]; if (-not $c) { $c = $p.accent }; Add-Row $ui.NextList $c "$(HM $i.s)–$(HM $i.e)" $i.name $p $i.done } }
-    else { Add-Row $ui.NextList $p.sub '' $(if ($t.noPlan -and -not $t.items.Count) { '這週還沒排方塊' } else { '今天沒有其他行程了' }) $p $false }
-    $tasks = @($t.tasks) | Select-Object -First 5
-    if ($tasks.Count) { foreach ($k in $tasks) { $due = ''; if ($k.due) { try { $due = ' （' + ([datetime]$k.due).ToString('M/d') + '）' } catch {} }; Add-Row $ui.TaskList $p.accent '' ("$($k.title)$due") $p $false } }
-    else { Add-Row $ui.TaskList $p.sub '' '這週沒有待辦任務' $p $false }
+        $ui.NowLeft.Text = "$(HM $cur.s)–$(HM $cur.e)・還有 $($cur.e - $t.nowMin) 分鐘"
+        $ui.NowBarBox.Visibility = 'Visible'; $ui.NowBar.Background = Brush $c
+        $ui.NowBar.Width = [math]::Max(2, 258 * ($t.nowMin - $cur.s) / [math]::Max(1, $cur.e - $cur.s))
+        if (-not $cur.fixed -and -not $cur.done -and $cur.id) {
+            $ui.NowActs.Visibility = 'Visible'
+            $blk = @{ id = $cur.id; week = $t.week; name = $cur.name; minutes = $cur.minutes; start = $cur.start; day = $cur.day }
+            if (-not $script:focusOn) { [void]$ui.NowActs.Children.Add((New-Btn $IC.play '開始專注' (Brush $p.accent) (Brush $(if ($p.dark) { $p.bg2 } else { '#FFFFFF' })) $p.accent { Start-Act (@{ op = 'start' } + $blk) }.GetNewClosure())) }
+            [void]$ui.NowActs.Children.Add((New-Btn $IC.check '完成了' (Alpha $p.accent 0x1C) (Brush $p.accent) '' { Start-Act @{ op = 'blockDone'; week = $blk.week; id = $blk.id } }.GetNewClosure()))
+        }
+    } else { $ui.NowLabel.Text = '現在'; $ui.NowName.Text = '空檔'; $ui.NowLeft.Text = '休息一下，或在下面記下想到的事' }
+    $next = @($t.items | Where-Object { $_.s -gt $t.nowMin })
+    $tasks = @($t.tasks)
+    $sig = (($next | ForEach-Object { "$($_.s)$($_.name)$($_.done)" }) -join '|') + '#' + (($tasks | ForEach-Object { "$($_.title)$($_.due)" }) -join '|') + '#' + $p.accent
+    if ($sig -ne $script:listSig) {
+        $script:listSig = $sig
+        $ui.NextList.Children.Clear(); $ui.TaskList.Children.Clear()
+        if ($next.Count) { foreach ($i in ($next | Select-Object -First 6)) { $c = $catColor["$($i.cat)"]; if (-not $c) { $c = $p.accent }; Add-Row $ui.NextList $c "$(HM $i.s)–$(HM $i.e)" $i.name $p $i.done } }
+        else { Add-Row $ui.NextList $p.sub '' $(if ($t.noPlan -and -not $t.items.Count) { '這週還沒排方塊' } else { '今天沒有其他行程了' }) $p $false }
+        if ($tasks.Count) { foreach ($k in ($tasks | Select-Object -First 6)) { $due = ''; if ($k.due) { try { $due = '・' + ([datetime]$k.due).ToString('M/d') } catch {} }; Add-Row $ui.TaskList $p.accent2 '' ("$($k.title)$due") $p $false } }
+        else { Add-Row $ui.TaskList $p.sub '' '這週沒有待辦任務' $p $false }
+        $ui.NextCount.Text = "$($next.Count)"; $ui.TaskCount.Text = "$($tasks.Count)"
+        if (-not $Snapshot) {
+            if (-not $script:fold.next) { $ui.NextList.Opacity = 0.15; Anim $ui.NextList ([System.Windows.UIElement]::OpacityProperty) 1 450 }
+            if (-not $script:fold.tasks) { $ui.TaskList.Opacity = 0.15; Anim $ui.TaskList ([System.Windows.UIElement]::OpacityProperty) 1 450 }
+        }
+    }
     $at = try { ([datetime]$script:data.syncedAt).ToLocalTime().ToString('HH:mm') } catch { '?' }
     $line = if ($script:hint) { $script:hint } elseif ($state -eq 'offline') { "連不上網路，顯示 $at 的資料" } else { "已同步 $at・步調開著時幾秒內更新" }
-    $ui.Foot.Text = "$line`n點一下立刻同步・連點 5 下打開步調"
+    $ui.Foot.Text = "$line`n拖曳空白處移動・點時間立刻同步・右鍵更多"
 }
 
 # ---------- syncing from the note ----------
@@ -397,6 +706,25 @@ function Check-Live {
     $every = if ($open) { 10 } else { 60 }
     if (((Get-Date) - $script:lastLive).TotalSeconds -ge $every) { Start-Live }
 }
+# quick add, ticking a block and the focus buttons write to the account in a hidden worker, one at a time
+$script:actWorker = $null
+function Start-Act($a) {
+    if ($Snapshot) { return }
+    if ($script:actWorker -and -not $script:actWorker.HasExited) { $script:hint = '上一個動作還在處理…'; return }
+    $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($a | ConvertTo-Json -Compress -Depth 5)))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'powershell.exe'; $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$self`" -Act $b64" + $(if ($DataDir) { " -DataDir `"$DataDir`"" } else { '' })
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $dir 'act.json')
+    try { $script:actWorker = [System.Diagnostics.Process]::Start($psi); $script:hint = '處理中…'; if ($ui) { $ui.Foot.Text = '處理中…' } } catch { $script:hint = '無法執行' }
+}
+function Finish-Act {
+    $r = Read-Json (Join-Path $dir 'act.json')
+    $script:hint = if ($r -and $r.msg) { "$($r.msg)" } else { '' }
+    $script:hintUntil = (Get-Date).AddSeconds(6)
+    $script:focusSig = ''; $script:listSig = ''
+    Render
+}
 # a link code copied from the web app: pace-note:<base64 of {"rt":…,"uid":…}>
 function Try-Link {
     try { $clip = [System.Windows.Clipboard]::GetText() } catch { return $false }
@@ -429,6 +757,7 @@ $pos = Read-Json $posPath
 if ($pos -and $pos.left -ge $wa.Left - 200 -and $pos.left -le $wa.Right - 60 -and $pos.top -ge $wa.Top - 20 -and $pos.top -le $wa.Bottom - 60) { $win.Left = $pos.left; $win.Top = $pos.top }
 
 Render
+Apply-Folds $true
 
 if ($Snapshot) {
     $win.Show(); $win.UpdateLayout()
@@ -456,9 +785,11 @@ public static void OwnBy(IntPtr h, IntPtr owner) { if (IntPtr.Size == 8) SetLong
     $win.Add_SourceInitialized({ try { $desk = [PaceNote.Win]::GetShellWindow(); if ($desk -ne [IntPtr]::Zero) { [PaceNote.Win]::OwnBy((New-Object System.Windows.Interop.WindowInteropHelper $win).Handle, $desk) } } catch {} })
 } catch {}
 
-# drag to move; one click syncs now (or links, when a link code is in the clipboard); 5 quick clicks open the app
-$script:taps = 0; $script:lastTap = [datetime]::MinValue
+# drag the empty parts to move; tap the clock to sync now (or link, when a link code is in the clipboard); 5 quick taps open the app
+$script:taps = 0; $script:lastTap = [datetime]::MinValue; $script:hintUntil = [datetime]::MaxValue
 $win.Add_MouseLeftButtonDown({
+    param($s, $e)
+    if ($e.OriginalSource -is [System.Windows.Controls.TextBox] -or $e.Handled) { return }
     $before = "$($win.Left),$($win.Top)"
     try { $win.DragMove() } catch {}
     if ("$($win.Left),$($win.Top)" -ne $before) { Write-Json $posPath @{ left = $win.Left; top = $win.Top }; $script:taps = 0; return }
@@ -471,6 +802,31 @@ $win.Add_MouseLeftButtonDown({
     if ($linkedNow -or ($nowTap - $script:lastSync).TotalSeconds -gt 3) { Start-Sync }
     Render
 })
+# folding: the arrow at the top folds everything below the 「現在」 card; each list folds on its own
+$ui.FoldAll.Add_Click({ Toggle-Fold 'all' })
+$ui.NextHead.Add_MouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Toggle-Fold 'next' })
+$ui.TaskHead.Add_MouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Toggle-Fold 'tasks' })
+
+# quick add: 「英文單字 30分 12/20」→ a task of 30 minutes due 12/20; switch to 目標 for a goal
+$script:addMode = 'task'
+$ui.AddMode.Add_Click({ $script:addMode = $(if ($script:addMode -eq 'task') { 'goal' } else { 'task' }); $win.FindName('AddModeText').Text = $(if ($script:addMode -eq 'task') { '任務' } else { '目標' }); $win.FindName('AddModeIcon').Text = $(if ($script:addMode -eq 'task') { [string][char]0xE73A } else { [string][char]0xE7C1 }); $ui.AddHint.Text = $(if ($script:addMode -eq 'task') { '想到什麼？例：英文單字 30分 12/20' } else { '目標名稱，例：二段數學 80 分 1/18' }) })
+$ui.AddText.Add_TextChanged({ $ui.AddHint.Visibility = $(if ($ui.AddText.Text) { 'Collapsed' } else { 'Visible' }) })
+function Submit-Add {
+    $text = "$($ui.AddText.Text)".Trim(); if (-not $text) { return }
+    $mins = 30; if ($text -match '(\d+)\s*分(鐘)?') { $mins = [math]::Max(5, [int]$Matches[1]); $text = ($text -replace '(\d+)\s*分(鐘)?', ' ') }
+    $due = ''
+    if ($text -match '(\d{1,2})\s*/\s*(\d{1,2})') {
+        $n = Now; try { $d = Get-Date -Year $n.Year -Month ([int]$Matches[1]) -Day ([int]$Matches[2]); if ($d.Date -lt $n.Date) { $d = $d.AddYears(1) }; $due = $d.ToString('yyyy-MM-dd') } catch {}
+        $text = ($text -replace '(\d{1,2})\s*/\s*(\d{1,2})', ' ')
+    }
+    $title = ($text -replace '\s+', ' ').Trim(); if (-not $title) { return }
+    if ($script:addMode -eq 'task') { Start-Act @{ op = 'addTask'; title = $title; minutes = $mins; due = $due } } else { Start-Act @{ op = 'addGoal'; title = $title; due = $due } }
+    $ui.AddText.Text = ''
+}
+$ui.AddGo.Add_Click({ Submit-Add })
+$ui.AddText.Add_KeyDown({ param($s, $e) if ($e.Key -eq 'Return') { $e.Handled = $true; Submit-Add } })
+# the note sits on the desktop and normally does not take the keyboard; clicking the box lets you type
+$ui.AddText.Add_PreviewMouseLeftButtonDown({ try { $win.Activate(); [void]$ui.AddText.Focus() } catch {} })
 
 $menu = New-Object System.Windows.Controls.ContextMenu
 $miStart = New-Object System.Windows.Controls.MenuItem; $miStart.Header = '一直開著（開機自動出現、關掉會自己回來）'; $miStart.IsCheckable = $true
@@ -482,18 +838,27 @@ $menu.Add_Opened({
 foreach ($entry in @(
         @('立刻同步', { Start-Sync; Render }),
         @('打開步調', { Start-Process $appUrl }),
-        @('解除連結（登出便利貼）', { Remove-Item -Force -ErrorAction SilentlyContinue $linkPath, $dataPath, $statusPath; $script:hint = ''; Render }))) {
+        @('全部展開', { $script:fold = @{ all = $false; next = $false; tasks = $false }; Write-Json $uiPath $script:fold; Apply-Folds $false }),
+        @('解除連結（登出便利貼）', { Remove-Item -Force -ErrorAction SilentlyContinue $linkPath, $dataPath, $statusPath, $livePath, $tokenPath; $script:hint = ''; Render }))) {
     $mi = New-Object System.Windows.Controls.MenuItem; $mi.Header = $entry[0]; $mi.Add_Click($entry[1]); [void]$menu.Items.Add($mi)
 }
 [void]$menu.Items.Add($miStart)
 $miClose = New-Object System.Windows.Controls.MenuItem; $miClose.Header = '關閉便利貼'; $miClose.Add_Click({ if (-not (Test-Path $keepPath)) { $win.Close() } }); [void]$menu.Items.Add($miClose)
 $win.ContextMenu = $menu
 
+# appear with a soft slide and fade
+$win.Add_Loaded({
+    $ui.Root.Opacity = 0; $ui.Slide.Y = 14
+    Anim $ui.Root ([System.Windows.UIElement]::OpacityProperty) 1 450
+    Anim $ui.Slide ([System.Windows.Media.TranslateTransform]::YProperty) 0 450
+})
+
 # every 15 seconds: redraw the clock; pick up a finished sync; sync again after 5 minutes or when the day changes
 $timer = New-Object System.Windows.Threading.DispatcherTimer; $timer.Interval = [TimeSpan]::FromSeconds(15)
 $timer.Add_Tick({
     try {
         if ($script:worker -and $script:worker.HasExited) { $script:worker = $null; $script:hint = '' }
+        if ((Get-Date) -gt $script:hintUntil) { $script:hint = ''; $script:hintUntil = [datetime]::MaxValue }
         if ((Test-Path $keepPath) -and -not (Test-Path $startupLnk)) { Remove-Item -Force -ErrorAction SilentlyContinue $keepPath }   # Startup shortcut deleted by hand: 一直開著 is off
         $today = (Now).Date
         if ((Test-Path $linkPath) -and (((Get-Date) - $script:lastSync).TotalSeconds -ge $syncEvery -or $today -ne $script:lastDay)) { $script:lastDay = $today; Start-Sync }
@@ -501,15 +866,15 @@ $timer.Add_Tick({
     } catch {}
 })
 $timer.Start()
-# a quicker check while a sync is running, so the result shows as soon as it lands
+# every 0.7 s: the focus countdown, finished workers, the quick check of the website, and a link code in the clipboard
 $fast = New-Object System.Windows.Threading.DispatcherTimer; $fast.Interval = [TimeSpan]::FromMilliseconds(700)
 $script:fastN = 0
 $fast.Add_Tick({ try {
-    if ($script:worker -and $script:worker.HasExited) { $script:worker = $null; $script:hint = ''; Render }
-    if ($script:liveWorker -and $script:liveWorker.HasExited) { $script:liveWorker = $null; Render-Focus $script:palette }
+    if ($script:worker -and $script:worker.HasExited) { $script:worker = $null; if (-not $script:actWorker) { $script:hint = '' }; Render }
+    if ($script:actWorker -and $script:actWorker.HasExited) { $script:actWorker = $null; Finish-Act }
+    if ($script:liveWorker -and $script:liveWorker.HasExited) { $script:liveWorker = $null; $script:focusSig = ''; Render-Focus $script:palette }
     elseif ($script:focusOn) { Render-Focus $script:palette }   # the countdown ticks every second
     Check-Live
-    # not linked yet: watch for the link code the web app copies, so pressing 安裝 / 連結 there is all it takes
     $script:fastN++
     if ($script:fastN % 3 -eq 0 -and (-not (Test-Path $linkPath) -or (Read-Json $statusPath).state -eq 'relink')) { if (Try-Link) { Start-Sync; Render } }
 } catch {} })

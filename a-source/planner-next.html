@@ -2386,7 +2386,7 @@ async function finishFocus(completed) {
   if (!focus) return;
   const f = focus; focus = null; storeFocus();
   const mins = Math.round(focusWorkMs(f) / 60000);
-  const apply = b => { if (mins > 0) b.actual = (b.actual || 0) + mins; };
+  const apply = b => { if ((b.focusDone || []).includes(f.start)) return; if (mins > 0) b.actual = (b.actual || 0) + mins; b.focusDone = [...(b.focusDone || []), f.start].slice(-5); };   // focusDone: the desktop note may have recorded this one already
   if (!f.id && f.taskId) {
     const t = state.tasks.find(x => x.id === f.taskId);
     if (t) { apply(t); saveTask(t); }

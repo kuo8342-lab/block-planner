@@ -57,10 +57,25 @@
     if (!force && liveSig === null && !focus) { liveSig = sig; return; }   // nothing running when the page opened: no write
     if (!window.paceLive || !window.paceSync?.user?.()) return;
     liveSig = sig;
-    window.paceLive.focus(focus ? { name: focus.name, mode: focus.mode, phase: focus.phase, round: focus.round, total: focus.total, work: focus.work, brk: focus.brk,
+    window.paceLive.focus(focus ? { id: focus.id ?? null, week: focus.week, taskId: focus.taskId ?? null, name: focus.name, mode: focus.mode, phase: focus.phase, round: focus.round, total: focus.total, work: focus.work, brk: focus.brk,
       doneMs: focus.doneMs, start: focus.start, segStart: focus.segStart, segEnd: focus.segEnd, end: focus.end, plan: focus.plan || null, paused: paused ? paused.at : null } : null);
   }
   window.paceSync?.onUser?.(u => { if (u && focus) publishLive(true); });
+  // a timer started, paused or ended on the desktop note: take it over here (the note already recorded the minutes when it ended one)
+  window.paceLive?.onAdopt?.(f => {
+    if (!f) {
+      if (!focus) return;
+      const old = focus; focus = null; clock.clear(old); storeFocus(); liveSig = ''; lastSession = null;
+      originalRender(); updateControl(); try { renderWidget(); } catch (_) {}
+      return;
+    }
+    focus = normFocus({ id: f.id ?? null, week: f.week, name: f.name, start: f.start, mode: f.mode, total: f.total, work: f.work, brk: f.brk, round: f.round, phase: f.phase,
+      segStart: f.segStart, segEnd: f.segEnd, doneMs: f.doneMs || 0, end: f.end, ...(f.plan ? { plan: f.plan } : {}), ...(f.taskId ? { taskId: f.taskId } : {}) });
+    try { if (f.paused) localStorage.setItem(clock.key, JSON.stringify({ start: f.start, at: f.paused })); else localStorage.removeItem(clock.key); } catch (_) {}
+    storeFocus();
+    const p = clock.read(focus); liveSig = JSON.stringify([focus.start, focus.segStart, focus.segEnd, focus.phase, focus.round, p && p.at]);
+    renderFocus(); try { renderWidget(); } catch (_) {}
+  });
 
   renderFocus = function (...args) {
     if (focus) lastSession = { start: focus.start };
