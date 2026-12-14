@@ -218,6 +218,13 @@
             <meta-data android:name="android.appwidget.provider"
                 android:resource="@xml/pace_today_info" />
         </receiver>
+        <!-- the widget's 「＋ 新增」: a small card over the home screen with a text box -->
+        <activity android:name=".QuickAddActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="stateVisible|adjustResize"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".WidgetLinkActivity"
             android:exported="true"
             android:excludeFromRecents="true"

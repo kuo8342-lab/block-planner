@@ -40,4 +40,63 @@
     <string name="today_unlinked_hint">打開 App →「設定 → 同步」登入，再按「連結 Android 桌面小工具」。</string>
     <string name="today_linked">已連結桌面小工具，幾秒後會顯示今天的方塊。</string>
     <string name="today_unlinked">已取消連結桌面小工具。</string>
+    <style name="PaceBtn">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">6dp</item>
+    </style>
+    <style name="PaceIconBtn">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">34dp</item>
+        <item name="android:layout_marginStart">6dp</item>
+    </style>
+    <style name="PaceBtnBg">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:scaleType">fitXY</item>
+        <item name="android:src">@drawable/w_round12</item>
+    </style>
+    <style name="PaceBtnTxt">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <string name="w_fold">收起或展開</string>
+    <string name="w_start">▶︎ 開始專注</string>
+    <string name="w_done">✓ 完成了</string>
+    <string name="w_done_short">✓ 完成</string>
+    <string name="w_pause">❚❚ 暫停</string>
+    <string name="w_resume">▶︎ 繼續</string>
+    <string name="w_skip">» 跳過</string>
+    <string name="w_stop">■ 停止</string>
+    <string name="w_add">＋ 新增</string>
+    <string name="w_open">打開步調</string>
+    <string name="w_now">現在</string>
+    <string name="w_next_up">接下來</string>
+    <string name="w_free">空檔</string>
+    <string name="w_free_hint">休息一下，或按「＋ 新增」記下想到的事</string>
+    <string name="w_until">%1$s–%2$s・還有 %3$d 分鐘</string>
+    <string name="w_starts">%1$s 開始</string>
+    <string name="w_next_title">今天接下來（%1$d）</string>
+    <string name="w_focusing">專注中</string>
+    <string name="w_break">休息 %1$d 分鐘・起來動一動</string>
+    <string name="w_paused_focus">專注已暫停</string>
+    <string name="w_paused_break">休息已暫停</string>
+    <string name="w_round">第 %1$d / %2$d 輪</string>
+    <string name="w_single">不分割</string>
+    <string name="w_all">只算專注 %1$d / %2$d 分鐘（%3$d%%）・預計 %4$s 結束</string>
+    <string name="w_working">處理中…</string>
+    <string name="w_failed">沒有成功，請確認網路後再試</string>
+    <string name="w_add_title">記下想到的事</string>
+    <string name="w_add_hint">例：英文單字 30分 12/20</string>
+    <string name="w_task">任務</string>
+    <string name="w_goal">目標</string>
+    <string name="w_add_go">加入</string>
+    <string name="w_cancel">取消</string>
+    <string name="w_need_link">請先在 App 的「設定 → 同步」連結桌面小工具</string>
 </resources>

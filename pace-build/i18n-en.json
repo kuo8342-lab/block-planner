@@ -1178,7 +1178,7 @@
  "燈塔": "Lighthouse",
  "熱氣球": "Balloon",
  "彩虹": "Rainbow",
- "按一下，桌面的「步調・今天」小工具就會顯示你今天的方塊。不用開 App，大約每 5 分鐘自動更新，點小工具上的 ↻ 會立刻更新。只會連結這支手機。": "Tap once and the \"Pace · Today\" home-screen widget shows today’s blocks. The app does not need to be open: it updates about every 5 minutes, and ↻ on the widget updates it right away. Only this phone is linked.",
+ "按一下，桌面的「步調・今天」小工具就會顯示你今天的方塊，還能直接開始專注、暫停、完成，按 ＋ 記下想到的事。不用開 App，大約每 5 分鐘自動更新，點 ↻ 會立刻更新。只會連結這支手機。（App 1.5.0 起）": "Tap once and the \"Pace · Today\" home-screen widget shows today's blocks, and lets you start, pause and finish focusing or jot something down with +. It refreshes about every 5 minutes without opening the app; tap ↻ to refresh now. Links this phone only. (App 1.5.0 and later)",
  "連結電腦桌面便利貼": "Link desktop sticky note",
  "複製不了連結碼，請換用 Chrome 或 Edge 再試一次。": "Could not copy the link code. Please try again in Chrome or Edge.",
  "桌面便利貼會自己同步了": "The desktop note now syncs by itself",

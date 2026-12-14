@@ -26,7 +26,7 @@
     '<div id="syncInBox" hidden><p style="margin:0">已登入：<b id="syncWho"></b></p>' +
       '<div class="sync-acts"><button class="btn" type="button" id="syncOutBtn">登出</button><button class="btn danger" type="button" id="syncWipe">刪除雲端資料</button><button class="btn danger" type="button" id="syncDelAcct">刪除帳號和所有資料</button></div>' +
       '<div id="widgetLinkBox" hidden><button class="btn" type="button" id="widgetLink">連結 Android 桌面小工具</button>' +
-      '<p class="hint" style="margin:0">按一下，桌面的「步調・今天」小工具就會顯示你今天的方塊。不用開 App，大約每 5 分鐘自動更新，點小工具上的 ↻ 會立刻更新。只會連結這支手機。</p></div>' +
+      '<p class="hint" style="margin:0">按一下，桌面的「步調・今天」小工具就會顯示你今天的方塊，還能直接開始專注、暫停、完成，按 ＋ 記下想到的事。不用開 App，大約每 5 分鐘自動更新，點 ↻ 會立刻更新。只會連結這支手機。（App 1.5.0 起）</p></div>' +
       '<div id="noteLinkBox" hidden><button class="btn" type="button" id="noteLink">連結電腦桌面便利貼</button>' +
       '<p class="hint" style="margin:0">還沒安裝？到選單的「便利貼」頁按「安裝桌面便利貼」。已經裝好的話，按這顆按鈕，桌面的便利貼幾秒內就會自己連上。</p></div></div>' +
     '<p class="hint" id="syncMsg" aria-live="polite" style="margin:0"></p>';
