@@ -32,7 +32,7 @@
 </script>
 <title>方塊週排程</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=LXGW+WenKai+TC:wght@400;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=LXGW+WenKai+TC:wght@400;700&family=Figtree:wght@400;500;600;700&display=swap">
 <style>
 /* Layout: planner board — header with the week and big controls; left rail = block palette grouped by kind, this week's tasks, hours; right = time-scaled Mon–Sun grid. Locked (fixed) items are hatched, your own blocks are solid tiles. #widget = compact today card. */
 :root {
@@ -3258,8 +3258,8 @@ renderFixedTrash();
   --muted:#6f6e6b; --line:#e9e9e7; --line-soft:#f0f0ed;
   --accent:#43866b; --accent-ink:#32664f; --accent-on:#ffffff; --accent-soft:#edf6f0;
   --danger:#b13b37; --shadow:none;
-  --f-body:Inter,"Noto Sans TC",-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft JhengHei",sans-serif;
-  --f-mono:Inter,"Noto Sans TC",ui-monospace,Consolas,monospace;
+  --f-body:Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --f-mono:Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
   --rail-width:288px;
 }
 body[data-skin="default"] {
@@ -4735,10 +4735,41 @@ body.nofx .blk-done-pop {
     el('focusPill').textContent = `${en() ? 'Paused' : '已暫停'} ${el('fTime').textContent}`;
   }
 
+  /* the desktop sticky note shows the running timer too: put its state in the synced docs as live/focus whenever it
+     changes (start, next round, pause, resume, skip, stop). The note counts down by itself from these times. */
+  let liveSig = null;
+  function publishLive(force) {
+    const paused = focus ? clock.read(focus) : null;
+    const sig = focus ? JSON.stringify([focus.start, focus.segStart, focus.segEnd, focus.phase, focus.round, paused && paused.at]) : '';
+    if (!force && sig === liveSig) return;
+    if (!force && liveSig === null && !focus) { liveSig = sig; return; }   // nothing running when the page opened: no write
+    if (!window.paceLive || !window.paceSync?.user?.()) return;
+    liveSig = sig;
+    window.paceLive.focus(focus ? { id: focus.id ?? null, week: focus.week, taskId: focus.taskId ?? null, name: focus.name, mode: focus.mode, phase: focus.phase, round: focus.round, total: focus.total, work: focus.work, brk: focus.brk,
+      doneMs: focus.doneMs, start: focus.start, segStart: focus.segStart, segEnd: focus.segEnd, end: focus.end, plan: focus.plan || null, paused: paused ? paused.at : null } : null);
+  }
+  window.paceSync?.onUser?.(u => { if (u && focus) publishLive(true); });
+  // a timer started, paused or ended on the desktop note: take it over here (the note already recorded the minutes when it ended one)
+  window.paceLive?.onAdopt?.(f => {
+    if (!f) {
+      if (!focus) return;
+      const old = focus; focus = null; clock.clear(old); storeFocus(); liveSig = ''; lastSession = null;
+      originalRender(); updateControl(); try { renderWidget(); } catch (_) {}
+      return;
+    }
+    focus = normFocus({ id: f.id ?? null, week: f.week, name: f.name, start: f.start, mode: f.mode, total: f.total, work: f.work, brk: f.brk, round: f.round, phase: f.phase,
+      segStart: f.segStart, segEnd: f.segEnd, doneMs: f.doneMs || 0, end: f.end, ...(f.plan ? { plan: f.plan } : {}), ...(f.taskId ? { taskId: f.taskId } : {}) });
+    try { if (f.paused) localStorage.setItem(clock.key, JSON.stringify({ start: f.start, at: f.paused })); else localStorage.removeItem(clock.key); } catch (_) {}
+    storeFocus();
+    const p = clock.read(focus); liveSig = JSON.stringify([focus.start, focus.segStart, focus.segEnd, focus.phase, focus.round, p && p.at]);
+    renderFocus(); try { renderWidget(); } catch (_) {}
+  });
+
   renderFocus = function (...args) {
     if (focus) lastSession = { start: focus.start };
     const result = originalRender.apply(this, args);
     updateControl();
+    try { publishLive(false); } catch (_) {}
     return result;
   };
 
@@ -9990,6 +10021,678 @@ body.nofx .blk-done-pop {
   }
 
   try { paintBar(); absorbSoon(); } catch (e) {}
+})();
+</script>
+<script data-pace="c-tidy.js">/* 步調 Pace: tidier task cards. A card shows what you need at a glance (title, length, due date, 開始專注); suggested times,
+   the reminder switch and delete fold away behind 「⋯」. A reminder that is on stays visible. What you opened stays open while
+   the list redraws. Looks only: every control is the page's own. Used by C and A. */
+(() => {
+  'use strict';
+  const list = document.getElementById('tasks');
+  if (!list) return;
+  const style = document.createElement('style');
+  style.textContent = `
+    .task.td-card { grid-template-columns: 22px minmax(0, 1fr) auto; row-gap: 6px; padding: 14px 10px 14px 14px; }
+    .task.td-card .title { grid-column: 2; font-weight: 600; } .task.td-card :is(.meta, .sugg) { grid-column: 2 / -1; }
+    .task.td-card .td-more { grid-column: 3; grid-row: 1; display: grid; place-items: center; width: 32px; height: 28px; margin: -3px 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+    .task.td-card .td-more:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
+    .task.td-card .td-more i { display: block; width: 4px; height: 4px; border-radius: 50%; background: currentColor; box-shadow: -7px 0 currentColor, 7px 0 currentColor; transition: rotate .22s cubic-bezier(.2, .7, .2, 1); } .task.td-card.td-open .td-more i { rotate: 90deg; }
+    .task.td-card .tfocus { border-color: transparent; background: var(--accent-soft); }
+    .task.td-card:not(.td-open) :is(.sugg, [data-gtdel]), .task.td-card:not(.td-open) .rem-tg:not(:has(input:checked)) { display: none !important; }
+    @media (prefers-reduced-motion: no-preference) { body:not(.nofx) .task.td-card.td-fresh :is(.sugg, .rem-tg, [data-gtdel]) { animation: td-in .24s cubic-bezier(.2, .7, .2, 1); } }
+    @keyframes td-in { from { opacity: 0; translate: 0 -6px; } }
+    @media (pointer: coarse) { .task.td-card .td-more { width: 44px; height: 44px; margin: -11px -4px -11px 0; } }`;
+  document.body.append(style);
+  const open = new Set(), en = () => window.paceLang && window.paceLang() === 'en';
+  const idOf = row => row.querySelector('[data-tdone]')?.dataset.tdone;
+  function paint() {
+    list.querySelectorAll('.task:not(.td-card)').forEach(row => {
+      const id = idOf(row), title = row.querySelector('.title'); if (!id || !title) return;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'td-more'; b.innerHTML = '<i></i>';
+      row.classList.add('td-card'); row.classList.toggle('td-open', open.has(id)); b.setAttribute('aria-expanded', String(open.has(id))); b.setAttribute('aria-label', (en() ? 'More for ' : '更多：') + title.textContent.trim()); title.after(b);
+    });
+  }
+  list.addEventListener('click', e => {
+    const b = e.target.closest('.td-more'); if (!b) return;
+    const row = b.closest('.task'), id = idOf(row), show = !open.has(id); show ? open.add(id) : open.delete(id);
+    row.classList.toggle('td-open', show); row.classList.toggle('td-fresh', show); b.setAttribute('aria-expanded', String(show));
+  });
+  new MutationObserver(paint).observe(list, { childList: true }); paint();
+})();
+</script>
+<script data-pace="c-focus-card.js">/* 步調 Pace: the focus timer's card. It used to be one block of solid accent colour; now it is a light panel tinted with the theme,
+   where the accent marks only what matters: the session's timeline and the one main button.
+   The timeline draws this very session: every work round and break at its real length, with the clock times it starts and ends.
+   Looks only: the timer itself stays in the page's own script. Used by C and A (loaded after notion-focus.js). */
+(() => {
+  'use strict';
+  const card = document.getElementById('wFocus'), time = document.getElementById('fTime');
+  if (!card || !time || document.getElementById('fLine')) return;
+  const style = document.createElement('style');
+  style.textContent = `
+    /* three older themes never got their own strong accent, so their main buttons stayed the default green */
+    body[data-skin="sakura"] { --accent-ink: #b83a5e; --accent-on: #ffffff; --accent-soft: #fde2ea; } body[data-skin="ocean"] { --accent-ink: #0a6296; --accent-on: #ffffff; --accent-soft: #d3ecf9; } body[data-skin="matcha"] { --accent-ink: #456d31; --accent-on: #ffffff; --accent-soft: #e2eed4; }
+    #wFocus, #wFocus.brk { --fc-ink: var(--accent-ink, var(--accent)); --fc-on: var(--accent-on, #fff); --fc-soft: color-mix(in srgb, var(--fg) 34%, var(--muted)); container-type: inline-size; position: relative; gap: 0; padding: 28px 32px 24px; border: 1px solid color-mix(in srgb, var(--fc-ink) 16%, var(--line)); border-radius: 18px;
+      background: color-mix(in srgb, var(--fc-ink) 5%, var(--panel)); color: var(--fg); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 7%, transparent); }
+    #wFocus.brk { background: color-mix(in srgb, var(--fc-ink) 12%, var(--panel)); }   /* a break stays in the theme's colour: a deeper tint, and the time in the accent */
+    #wFocus.brk:not([data-paused="true"]) .ftime { color: var(--fc-ink); }
+    #wFocus[data-paused="true"] { outline: none; border-style: dashed; border-color: color-mix(in srgb, var(--fc-ink) 45%, var(--line)); }
+    #wFocus .lbl { display: block; width: fit-content; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--fc-ink); }
+    #wFocus .fname { margin-top: 2px; font-size: 22px; font-weight: 650; line-height: 1.4; letter-spacing: -.01em; }
+    #wFocus .fround { margin-top: 2px; font-size: 14px; font-weight: 400; color: var(--fc-soft); opacity: 1; }
+    #wFocus .ftime { margin: 10px 0 0 -.03em; font-family: var(--f-mono); font-size: clamp(72px, 16cqi, 136px); font-weight: 500; line-height: 1; letter-spacing: -.045em; font-variant-numeric: tabular-nums; color: var(--fg); }
+    #wFocus[data-paused="true"] .ftime { color: var(--fc-soft); }
+    #wFocus .fbar { display: none; }
+    #wFocus .fall { margin-top: 10px; font-family: inherit; font-size: 14px; color: var(--fc-soft); opacity: 1; font-variant-numeric: tabular-nums; }
+    #fLine { margin-top: 22px; }
+    #fLine .fl-track { display: flex; gap: 3px; height: 14px; }
+    #fLine .fl-seg { position: relative; min-width: 4px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--fc-ink) 17%, var(--panel)); }
+    #fLine .fl-seg.rest { align-self: center; height: 6px; background: color-mix(in srgb, var(--fg) 12%, var(--panel)); }
+    #fLine .fl-seg:first-child { border-radius: 7px 3px 3px 7px; } #fLine .fl-seg:last-child { border-radius: 3px 7px 7px 3px; } #fLine .fl-seg:only-child { border-radius: 7px; }
+    #fLine .fl-seg i { position: absolute; inset: 0; transform-origin: left; background: var(--fc-ink); } #fLine .fl-seg.rest i { background: color-mix(in srgb, var(--fc-ink) 55%, var(--panel)); }
+    #fLine .fl-row { position: relative; } #fLine .fl-mark { position: absolute; left: 0; top: 7px; width: 28px; height: 28px; margin: -14px 0 0 -14px; display: grid; place-items: center; border-radius: 50%; background: var(--panel); border: 2px solid var(--fc-ink); font-size: 14px; line-height: 1; pointer-events: none; }
+    body:not([data-skin="neon"]):not([data-skin="forest"]) #fLine .fl-mark { box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 18%, transparent); }
+    #fLine .fl-mins, #fLine .fl-ends { display: flex; gap: 3px; font-size: 12px; line-height: 1.5; color: var(--fc-soft); font-variant-numeric: tabular-nums; }
+    #fLine .fl-mins { margin-top: 10px; } #fLine .fl-mins span { min-width: 4px; overflow: hidden; white-space: nowrap; } #fLine .fl-mins .now { color: var(--fc-ink); font-weight: 650; }
+    #fLine .fl-ends { justify-content: space-between; margin-bottom: 11px; }
+    #wFocus .acts { margin-top: 22px; gap: 8px; align-items: center; }
+    #wFocus .acts button { min-height: 44px; padding: 0 16px; border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent); border-radius: 10px; background: transparent; color: var(--fg); font-size: 14px; font-weight: 550; }
+    #wFocus .acts button:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+    #wFocus .acts #fDone { order: -1; padding: 0 22px; border-color: var(--fc-ink); background: var(--fc-ink); color: var(--fc-on); font-weight: 650; }
+    #wFocus .acts #fDone:hover { background: color-mix(in srgb, var(--fc-ink) 88%, var(--fg)); }
+    #wFocus .acts #fStop { border-color: transparent; color: var(--fc-soft); }
+    #wFocus .acts #fStop:hover { color: var(--danger); background: transparent; }
+    #wFocus #fPause[aria-pressed="true"] { border-color: var(--fc-ink); color: var(--fc-ink); background: color-mix(in srgb, var(--fc-ink) 9%, transparent); }
+    #wFocus .fnote { margin-top: 20px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--fg) 9%, transparent); }
+    #wFocus .fnote input { min-height: 40px; padding: 6px 0; border: 0; border-radius: 0; background: transparent; color: var(--fg); }
+    #wFocus .fnote input::placeholder { color: var(--fc-soft); opacity: 1; }
+    #wFocus .fnote input:focus { outline: none; box-shadow: 0 2px 0 var(--fc-ink); }
+    @media (max-width: 767px) { #wFocus, #wFocus.brk { padding: 22px 20px 18px; border-radius: 16px; } #wFocus .acts #fDone { flex: 1 1 auto; } }`;
+  document.body.append(style);   // after the page's own style blocks, which sit in the body
+
+  const line = document.createElement('div'); line.id = 'fLine';
+  line.innerHTML = '<div class="fl-ends"><span></span><span></span></div><div class="fl-row" aria-hidden="true"><div class="fl-track"></div><span class="fl-mark"></span></div><div class="fl-mins" aria-hidden="true"></div>';
+  (card.querySelector('.fbar') || time).after(line);
+  const [from, to] = line.querySelectorAll('.fl-ends span'), track = line.querySelector('.fl-track'), mins = line.querySelector('.fl-mins'), mark = line.querySelector('.fl-mark');
+  const clock = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const isEn = () => window.paceLang && window.paceLang() === 'en';
+
+  // this session as a row of rounds: work, break, work …
+  const rounds = f => {
+    if (f.mode === 'single') return [f.total];
+    if (f.plan && f.plan.length) return f.plan;
+    const out = []; for (let left = f.total; left > 1000; left -= f.work) out.push(Math.min(f.work, left)); return out.length ? out : [f.total];
+  };
+  let key = '';
+  function draw() {
+    if (typeof focus === 'undefined' || !focus) { key = ''; return; }
+    const f = focus, segs = []; rounds(f).forEach((w, i, all) => { segs.push({ ms: w }); if (i < all.length - 1) segs.push({ ms: f.brk, rest: true }); });
+    const k = segs.map(s => Math.round(s.ms / 1000)).join() + isEn();
+    if (k !== key) {
+      key = k; const grow = s => 'flex:' + Math.max(1, Math.round(s.ms / 1000)) + ' 1 0';
+      track.innerHTML = segs.map(s => `<span class="fl-seg${s.rest ? ' rest' : ''}" style="${grow(s)}"><i style="transform:scaleX(0)"></i></span>`).join('');
+      mins.innerHTML = segs.map(s => { const m = Math.max(1, Math.round(s.ms / 60000)); return `<span style="${grow(s)}">${isEn() ? (s.rest ? 'rest ' + m : m + ' min') : s.rest ? '休 ' + m : m + ' 分'}</span>`; }).join('');
+    }
+    const at = Math.min(segs.length - 1, (f.round - 1) * 2 + (f.phase === 'break' ? 1 : 0)), now = window.paceFocusNow ? window.paceFocusNow(f) : Date.now();
+    const part = Math.max(0, Math.min(1, (now - f.segStart) / Math.max(1, f.segEnd - f.segStart)));
+    [...track.children].forEach((el, i) => { el.firstChild.style.transform = 'scaleX(' + (i < at ? 1 : i > at ? 0 : part.toFixed(4)) + ')'; mins.children[i].classList.toggle('now', i === at); });
+    // the theme's own little picture walks along the line (a blossom, a wave, a star…)
+    const here = track.children[at]; if (here) mark.style.transform = 'translateX(' + (here.offsetLeft + here.offsetWidth * part).toFixed(1) + 'px)';
+    const info = window.paceSkinInfo && window.paceSkinInfo(typeof skin !== 'undefined' ? skin : 'default'), pic = (info && info.icon) || '🌱'; if (mark.textContent !== pic) mark.textContent = pic;
+    from.textContent = clock(f.start); to.textContent = clock(f.end);
+  }
+  const render0 = renderFocus;
+  renderFocus = function () { const r = render0.apply(this, arguments); try { draw(); } catch (e) {} return r; };
+  addEventListener('resize', () => { try { draw(); } catch (e) {} });
+  draw();
+})();
+</script>
+<script data-pace="c-bits.js">/*
+MIT + Commons Clause License Condition v1.0
+
+Copyright (c) 2026 David Haz
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, and distribute the Software **as part of an application, website, or product**, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+## Commons Clause Restriction
+
+You may use this Software, including for any commercial purpose, **so long as you do not sell, sublicense, or redistribute the components themselves-whether alone, in a bundle, or as a ported version.**
+
+The same restriction covers the React Bits tools (Background Studio, Texture Lab, Shape Magic, Center Stage, Sound Lab and any tools added later) and the sounds in the sound library. **You may not sell, sublicense, or redistribute the tools or the sounds themselves, or offer the tools or a substantially similar copy of them as a hosted service-whether alone, in a bundle, or as a ported version.**
+
+What you make with the tools is yours to use. You can use exported code, images, videos, and audio files in any personal or commercial application, website, or product, including paid ones. **You may not sell or redistribute the exports on their own, either individually or as the product itself, such as a sound, texture, background, or template pack.**
+
+## No Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+/* 步調 Pace: small interface effects, adapted to plain JavaScript and CSS from React Bits (https://reactbits.dev),
+   Copyright (c) 2026 David Haz, MIT + Commons Clause; full text in licenses/react-bits.txt on the website, and right above this script in A.
+     SpotlightCard → a soft light follows the pointer across cards      ClickSpark → sparks where a button is pressed
+     CountUp       → the planned / done numbers and the report count up  BlurText   → page titles come into focus
+     AnimatedList  → lists slide in one after another                    StarBorder → a light runs around the focus timer
+     ShinyText     → a sheen over 「專注中」                               GlareHover → a glint across main buttons
+   Everything stops with 設定 →「動畫特效」 off (body.nofx) or the system's reduced-motion setting, and this file runs nothing
+   while idle: the only endless animations are two CSS ones on the focus timer, shown only while it runs. More effects: c-bits-play.js. */
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)'), hover = matchMedia('(hover: hover) and (pointer: fine)');
+  const on = () => !reduce.matches && !document.body.classList.contains('nofx') && !document.hidden;
+  const $ = id => document.getElementById(id);
+
+  const css = document.createElement('style');
+  css.textContent = `
+    @property --bits-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+    .bits-spot { position: relative; --bits-tint: color-mix(in oklab, var(--accent) 18%, transparent); }
+    @supports (color: oklch(from red l c h)) { .bits-spot { --bits-tint: oklch(from var(--accent) .74 calc(c * 1.15) h / .2); } }   /* a clear tint of the theme's hue; the dark accent itself turned grey on white */
+    .bits-spot::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1; opacity: 0; transition: opacity .35s ease;
+      background: radial-gradient(340px circle at var(--bits-x, 50%) var(--bits-y, 50%), var(--bits-tint), transparent 72%); }
+    .card.bits-spot::after, .rp-card.bits-spot::after { background: radial-gradient(420px circle at var(--bits-x, 50%) var(--bits-y, 50%), var(--bits-tint), transparent 75%); opacity: 0; } .card.bits-spot.bits-lit::after, .rp-card.bits-spot.bits-lit::after { opacity: .4; }
+    .bits-edge::before { content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 2px; pointer-events: none; z-index: 1; opacity: 0; transition: opacity .35s ease;
+      background: radial-gradient(240px circle at var(--bits-x, 50%) var(--bits-y, 50%), var(--accent), transparent 75%);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+    .bits-spot.bits-lit::after, .bits-edge.bits-lit::before { opacity: 1; }
+    @media (prefers-reduced-motion: no-preference) {
+      body:not(.nofx) #wFocus:not([hidden]) { position: relative; }
+      body:not(.nofx) #wFocus:not([hidden]):not([data-paused="true"])::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
+        background: conic-gradient(from var(--bits-turn), transparent 0 60%, color-mix(in srgb, var(--fc-ink, var(--accent)) 45%, transparent) 78%, var(--fc-ink, var(--accent)) 89%, transparent 93%);
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+        mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: bits-turn 6s linear infinite; }
+      body:not(.nofx) #wFocus:not([data-paused="true"]) #fLbl { width: fit-content; opacity: 1; -webkit-text-fill-color: transparent; -webkit-background-clip: text; background-clip: text;
+        background-image: linear-gradient(110deg, color-mix(in srgb, currentColor 58%, transparent) 38%, currentColor 50%, color-mix(in srgb, currentColor 58%, transparent) 62%);
+        background-size: 250% 100%; animation: bits-shine 3.6s ease-in-out infinite; }
+    }
+    @keyframes bits-turn { to { --bits-turn: 360deg; } }
+    @keyframes bits-shine { 0% { background-position: 100% 0; } 70%, 100% { background-position: 0 0; } }
+    @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+      body:not(.nofx) .btn.primary:not(:disabled) { background-image: linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, .55) 50%, transparent 58%); background-size: 260% 100%; background-position: 130% 0; background-repeat: no-repeat; }
+      body:not(.nofx) .btn.primary:not(:disabled):hover { background-position: -60% 0; transition: background-position .75s ease, scale 160ms ease; }
+    }
+    #bitsSpark { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 90; }`;
+  document.head.append(css);
+
+  /* ---------- SpotlightCard ---------- */
+  const CARDS = '.card, .kpi, .rp-card, .task, .goal, .wish';
+  let lit = null, px = 0, py = 0, spotRaf = 0;
+  const unlit = () => { if (lit) lit.classList.remove('bits-lit'); lit = null; };
+  const spotReady = el => {   // only where the card's own ::after is free, so no existing decoration is lost
+    if (el.dataset.bitsSpot) return el.dataset.bitsSpot === '1';
+    const cs = getComputedStyle(el), free = getComputedStyle(el, '::after').content === 'none' && cs.position !== 'sticky';
+    el.dataset.bitsSpot = free ? '1' : '0';
+    if (free && getComputedStyle(el, '::before').content === 'none') el.classList.add('bits-edge');
+    if (free) { const pos = cs.position; el.classList.add('bits-spot'); if (pos !== 'static') el.style.position = pos; }
+    return free;
+  };
+  if (hover.matches) {
+    document.addEventListener('pointermove', e => {
+      if (e.pointerType !== 'mouse' || !on()) { unlit(); return; }
+      px = e.clientX; py = e.clientY;
+      const target = e.target;
+      if (spotRaf) return;
+      spotRaf = requestAnimationFrame(() => {
+        spotRaf = 0;
+        const el = target.closest ? target.closest(CARDS) : null;
+        if (!el || !el.isConnected || !spotReady(el)) { unlit(); return; }
+        if (el !== lit) { unlit(); lit = el; el.classList.add('bits-lit'); }
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--bits-x', (px - r.left).toFixed(0) + 'px'); el.style.setProperty('--bits-y', (py - r.top).toFixed(0) + 'px');
+      });
+    }, { passive: true });
+    document.documentElement.addEventListener('pointerleave', unlit);
+  }
+
+  /* ---------- ClickSpark: one canvas that exists only while sparks are flying ---------- */
+  let cv = null, bursts = [], sparkRaf = 0;
+  const drawSparks = now => {
+    sparkRaf = 0;
+    const dpr = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h); c.lineCap = 'round'; c.lineWidth = 2;
+    bursts = bursts.filter(b => now - b.t < 620);
+    for (const b of bursts) {
+      const p = Math.max(0, (now - b.t) / 620), e = 1 - Math.pow(1 - p, 3);
+      c.strokeStyle = b.color; c.globalAlpha = 1 - p * p;
+      b.rays.forEach((a, i) => { const k = i % 2 ? .7 : 1, d = 10 + 36 * e * k, len = 15 * (1 - p) * k, x = Math.cos(a), y = Math.sin(a); c.lineWidth = 2.6 * k; c.beginPath(); c.moveTo(b.x + x * d, b.y + y * d); c.lineTo(b.x + x * (d + len), b.y + y * (d + len)); c.stroke(); });
+      c.globalAlpha = .45 * (1 - p) * (1 - p); c.lineWidth = 2; c.beginPath(); c.arc(b.x, b.y, 4 + 30 * e, 0, 6.283); c.stroke();
+    }
+    if (bursts.length) sparkRaf = requestAnimationFrame(drawSparks); else { cv.remove(); cv = null; }
+  };
+  document.addEventListener('click', e => {
+    if (!e.isTrusted || !e.clientX || !on()) return;   // pressed with a pointer, not by keyboard or code
+    const el = e.target.closest ? e.target.closest('button, .btn, .round, [role="button"]') : null;
+    if (!el || el.disabled || el.closest('dialog, .blk')) return;   // dialogs are drawn above any canvas; blocks have their own effects
+    if (!cv) { cv = Object.assign(document.createElement('canvas'), { id: 'bitsSpark' }); cv.setAttribute('aria-hidden', 'true'); document.body.append(cv); }
+    const turn = Math.random() * 6.283;
+    bursts.push({ x: e.clientX, y: e.clientY, t: performance.now(), rays: Array.from({ length: 12 }, (_, i) => turn + i * Math.PI / 6), color: getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#2f62c9' });
+    if (!sparkRaf) sparkRaf = requestAnimationFrame(drawSparks);
+  }, true);
+
+  /* ---------- CountUp ---------- */
+  const running = new WeakMap();
+  function countUp(el, from, ms) {
+    const text = el.textContent, m = /^(\D*)(\d+(?:\.\d+)?)(.*)$/s.exec(text);
+    if (!m) return;
+    const to = Number(m[2]), dec = (m[2].split('.')[1] || '').length;
+    if (from === to || !on()) return;
+    const token = {}, t0 = performance.now(); running.set(el, token); let shown = text;
+    const step = now => {
+      if (running.get(el) !== token || !el.isConnected || el.textContent !== shown) return;   // the app wrote a newer value: leave it alone
+      const p = Math.min(1, Math.max(0, (now - t0) / ms)), v = from + (to - from) * (1 - Math.pow(1 - p, 3));
+      shown = p < 1 ? m[1] + v.toFixed(dec) + m[3] : text; el.textContent = shown;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    setTimeout(() => { if (running.get(el) === token && el.textContent === shown) el.textContent = text; }, ms + 400);   // a paused page still ends on the real number
+  }
+  const num = t => { const m = /\d+(?:\.\d+)?/.exec(t || ''); return m ? Number(m[0]) : 0; };
+  const sum = $('calendarSummary');
+  if (sum) {
+    let last = [...sum.querySelectorAll('b')].map(b => num(b.textContent));
+    new MutationObserver(() => {
+      const bs = [...sum.querySelectorAll('b')], now = bs.map(b => num(b.textContent));
+      bs.forEach((b, i) => { if (last[i] !== undefined && last[i] !== now[i]) { countUp(b, last[i], 900); if (on()) { b.style.display = 'inline-block'; b.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.35)', color: 'var(--accent)', offset: .35 }, { transform: 'scale(1)' }], { duration: 900, easing: 'ease-out' }); } } });
+      last = now;
+    }).observe(sum, { childList: true });
+  }
+
+  /* ---------- BlurText and AnimatedList, when a page opens ---------- */
+  const ROWS = '.task, .goal, .wish, .kpi, .rp-card';
+  function enter() {
+    if (!on()) return;
+    const title = $('pacePageTitle');
+    const how = title && title.getClientRects().length && !title.children.length ? (window.paceTitleFx ? window.paceTitleFx(title) : null) : true;   // c-bits-play.js: true = it animates the title itself
+    if (how !== true) {
+      const text = title.textContent, letters = Array.from(text);
+      title.setAttribute('aria-label', text);
+      title.replaceChildren(...letters.map((ch, i) => { const el = document.createElement('span'); el.textContent = ch; el.style.cssText = 'display:inline-block;white-space:pre'; el.setAttribute('aria-hidden', 'true'); return el; }));
+      const step = Math.min(45, 360 / letters.length);
+      const moves = [...title.children].map((el, i) => el.animate(how || [{ filter: 'blur(12px)', opacity: 0, transform: 'translateY(-22px)' }, { filter: 'blur(3px)', opacity: .8, transform: 'translateY(3px)', offset: .6 }, { filter: 'blur(0)', opacity: 1, transform: 'none' }], { duration: 560, delay: i * step, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }));
+      const done = () => { title.removeAttribute('aria-label'); if (title.children.length && title.textContent === text) title.textContent = text; };   // plain text again; a newer title is left alone
+      Promise.allSettled(moves.map(m => m.finished)).then(done); setTimeout(done, 1600);
+    }
+    const rows = [...document.querySelectorAll(ROWS)].filter(el => { const r = el.getBoundingClientRect(); return r.height && r.top < innerHeight && r.bottom > 0; }).slice(0, 14);
+    rows.forEach((el, i) => el.animate([{ opacity: 0, transform: 'translateY(30px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 480, delay: i * 55, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }));
+    if (document.body.dataset.paceView === 'report') document.querySelectorAll('.kpi .v').forEach(v => { if (!v.children.length) countUp(v, 0, 1300); });
+  }
+  let view = document.body.dataset.paceView;
+  new MutationObserver(() => {
+    const v = document.body.dataset.paceView; if (v === view) return;
+    const first = view === undefined; view = v;
+    if (!first) requestAnimationFrame(enter);
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-pace-view'] });
+})();
+</script>
+<script data-pace="c-bits-play.js">/* 步調 Pace: the livelier half of the effects adapted from React Bits (credit and license: see c-bits.js, loaded just before this).
+     滑鼠   GlowCursor, Ribbons, PixelTrail, TextCursor       → a trail behind the mouse, picked in 設定
+     背景   Waves, DotGrid, Aurora, Silk                      → another moving background in place of the theme's own, picked in 設定
+     標題   BlurText, DecryptedText, SplitFlapText            → how page titles arrive (takes turns by default)
+     方塊   TiltedCard, StarBorder, SpringCheck, Counter      → cards lean, the block that is on now has a running edge, ticks spring, the timer's digits roll
+     輸入   TextType, BorderGlow                              → the quick-add box types its own examples and lights up
+     送出   FoldSend, SwipeToast                              → a paper plane carries a new task to the list; a fuse shows how long a message stays
+     選單   GooeyNav                                          → the highlight stretches over to the page you pick
+   The picks are kept on this device. 「動畫特效」 off or the system's reduced-motion setting stops everything. */
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const on = () => !reduce.matches && !document.body.classList.contains('nofx') && !document.hidden;
+  const $ = id => document.getElementById(id);
+  const get = (k, d, list) => { try { const v = localStorage.getItem('pace-bits-' + k); return list.some(o => o[0] === v) ? v : d; } catch (e) { return d; } };
+  const set = (k, v) => { try { localStorage.setItem('pace-bits-' + k, v); } catch (e) {} };
+  const MICE = [['glow', '光暈'], ['ribbon', '彩帶'], ['pixel', '像素'], ['shape', '主題小圖案'], ['off', '不要']];
+  const BACKS = [['theme', '跟著主題'], ['waves', '流線'], ['dots', '彈性點陣'], ['aurora', '極光'], ['silk', '絲綢']];
+  const TITLES = [['mix', '輪流'], ['blur', '模糊變清楚'], ['decrypt', '亂碼解開'], ['flip', '翻牌']];
+  const pick = { mouse: get('mouse', 'glow', MICE), back: get('back', 'theme', BACKS), title: get('title', 'mix', TITLES) };
+
+  /* theme colours, read again when the theme changes */
+  const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgb = c => { probe.clearRect(0, 0, 1, 1); probe.fillStyle = '#2f62c9'; probe.fillStyle = c; probe.fillRect(0, 0, 1, 1); return [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  // two companions for each theme's accent, taken from what that theme already shows (its scene, petals and confetti), so no effect brings in a foreign colour
+  const MATES = { default: ['#4f9be8', '#1f9e84'], night: ['#f1dd8d', '#6f86e0'], sakura: ['#f59ab5', '#c98aa0'], ocean: ['#38bdf8', '#0e8f9e'], matcha: ['#8fb36b', '#c3d69b'], neon: ['#ff3d81', '#39ff14'],
+    sunset: ['#f59e0b', '#c77fb8'], forest: ['#e8d96a', '#4f9d6a'], lavender: ['#a98be0', '#7f9a6b'], aurora: ['#a78bfa', '#34d399'], snow: ['#7dc3ec', '#8aa4bb'], coffee: ['#c9a47a', '#7a5236'],
+    desert: ['#e0a94a', '#4f9a7c'], candy: ['#f59ac6', '#6fb7ea'], galaxy: ['#7dd3fc', '#f0abfc'], autumn: ['#e0a01e', '#9c3b1a'], rain: ['#f2d06b', '#4f7ea8'], ink: ['#8a857a', '#b8433a'] };
+  let col = null, colKey = '';
+  const colors = () => {
+    const cs = getComputedStyle(document.body), a = cs.getPropertyValue('--accent').trim() || '#2f62c9', b = cs.getPropertyValue('--bg').trim() || '#ffffff', id = typeof skin !== 'undefined' && MATES[skin] ? skin : 'default', key = a + '|' + b + '|' + id;
+    if (key !== colKey) {
+      colKey = key; const A = rgb(a), B = rgb(b), dark = (B[0] * .3 + B[1] * .59 + B[2] * .11) < 110;
+      col = { a: A, b: rgb(MATES[id][0]), c: rgb(MATES[id][1]), bg: B, dark };
+    }
+    return col;
+  };
+  let colAt = 0;
+  const now3 = t => { if (!col || t - colAt > 600) { colAt = t; colors(); } return col; };
+  const css3 = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #bitsMouse { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 85; }
+    .bits-plane { position: fixed; left: 0; top: 0; width: 34px; height: 34px; pointer-events: none; z-index: 95; color: var(--accent); filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .25)); }
+    .bits-tick { position: fixed; width: 54px; height: 54px; margin: -27px 0 0 -27px; pointer-events: none; z-index: 95; color: var(--c-rest-dot, #3f8f6b); }
+    .bits-tick path { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 40; }
+    .bits-pill { position: fixed; left: 0; top: 0; border-radius: 8px; background: var(--accent); opacity: .3; pointer-events: none; z-index: 60; }
+    .bits-digit { display: inline-block; }
+    @media (prefers-reduced-motion: no-preference) {
+      body:not(.nofx) .blk.bits-now::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 3px; pointer-events: none; z-index: 1;
+        background: conic-gradient(from var(--bits-turn), transparent 0 10%, var(--accent) 34%, transparent 42% 60%, var(--accent) 84%, transparent 92%);
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+        mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: bits-turn 4s linear infinite; }
+      body:not(.nofx) .blk.bits-now { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent); }
+      body:not(.nofx) #quickAdd { position: relative; }
+      body:not(.nofx) #qa:focus { border-color: transparent; outline-color: transparent;
+        background: linear-gradient(var(--panel), var(--panel)) padding-box, conic-gradient(from var(--bits-turn), var(--accent), color-mix(in srgb, var(--accent) 25%, transparent), var(--accent), color-mix(in srgb, var(--accent) 25%, transparent), var(--accent)) border-box;
+        border-width: 2px; box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 40%, transparent); animation: bits-turn 3.5s linear infinite; }
+      body:not(.nofx) .toast.bits-fuse::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 3px; height: 3px; border-radius: 3px; transform-origin: left;
+        background: linear-gradient(90deg, transparent, var(--accent) 60%, color-mix(in srgb, var(--accent) 55%, var(--bg))); animation: bits-fuse 6s linear forwards; }
+    }
+    @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+      body:not(.nofx) :is(.task, .goal, .wish, .kpi).bits-spot { transition: transform .28s cubic-bezier(.2, .8, .3, 1), box-shadow .28s ease; }
+      body:not(.nofx) :is(.task, .goal, .wish, .kpi).bits-lit { transform: perspective(900px) rotateX(var(--bits-rx, 0deg)) rotateY(var(--bits-ry, 0deg)) translateY(-2px); box-shadow: 0 14px 28px -14px color-mix(in srgb, var(--accent) 60%, transparent); transition-duration: .1s, .28s; }
+    }
+    @keyframes bits-fuse { from { transform: scaleX(1); } to { transform: scaleX(0); } }`;
+  document.head.append(style);
+
+  /* ================= 標題 ================= */
+  let turn = 0;
+  const zh = '時間計畫專注任務目標方塊步調學習休息完成節奏安排進度日程', en = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&';
+  const decrypt = el => {
+    const text = el.textContent, letters = Array.from(text), t0 = performance.now(), hold = 320, step = Math.min(120, 700 / letters.length), pool = /[一-鿿]/.test(text) ? zh : en;
+    let shown = text, tick = 0;
+    el.setAttribute('aria-label', text);
+    const frame = now => {
+      if (el.textContent !== shown) { el.removeAttribute('aria-label'); return; }   // the page wrote a newer title
+      const open = Math.floor((now - t0 - hold) / step);
+      if (open >= letters.length) { el.textContent = text; el.removeAttribute('aria-label'); return; }
+      if (now - tick > 45) { tick = now; shown = letters.map((c, i) => i < open || /\s/.test(c) ? c : pool[Math.floor(Math.random() * pool.length)]).join(''); el.textContent = shown; }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    setTimeout(() => { if (el.textContent === shown && shown !== text) el.textContent = text; el.removeAttribute('aria-label'); }, hold + step * letters.length + 900);
+  };
+  const FLIP = [{ transform: 'perspective(300px) rotateX(-100deg)', opacity: 0 }, { transform: 'perspective(300px) rotateX(28deg)', opacity: 1, offset: .55 }, { transform: 'perspective(300px) rotateX(-10deg)', offset: .8 }, { transform: 'none', opacity: 1 }];
+  // c-bits.js asks this for every new page: true = handled here, an array = keyframes for its letter-by-letter entrance, nothing = blur
+  window.paceTitleFx = el => {
+    const kind = pick.title === 'mix' ? ['blur', 'decrypt', 'flip'][turn++ % 3] : pick.title;
+    if (kind === 'decrypt') { decrypt(el); return true; }
+    return kind === 'flip' ? FLIP : null;
+  };
+
+  /* ================= 滑鼠 ================= */
+  let mc = null, mctx = null, mraf = 0, mx = 0, my = 0, mt = 0, lx = null, ly = null, trail = [], bits = [], chains = null;
+  const mouseFrame = now => {
+    mraf = 0;
+    const dpr = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight, k = now3(now);
+    if (mc.width !== Math.round(w * dpr) || mc.height !== Math.round(h * dpr)) { mc.width = Math.round(w * dpr); mc.height = Math.round(h * dpr); }
+    const c = mctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.globalAlpha = 1; c.clearRect(0, 0, w, h); c.lineCap = c.lineJoin = 'round';
+    let alive = false;
+    if (pick.mouse === 'glow') {
+      trail = trail.filter(p => now - p.t < 520); alive = trail.length > 0;
+      for (let i = trail.length - 1; i >= 0; i--) {
+        const p = trail[i], life = 1 - (now - p.t) / 520, r = 10 + 30 * life, g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        g.addColorStop(0, css3(k.dark ? k.a : k.b, .34 * life)); g.addColorStop(.45, css3(k.dark ? k.a : k.b, .16 * life)); g.addColorStop(1, css3(k.a, 0));
+        c.fillStyle = g; c.beginPath(); c.arc(p.x, p.y, r, 0, 6.283); c.fill();
+      }
+    } else if (pick.mouse === 'ribbon') {
+      if (!chains) chains = [k.a, k.b, k.c].map((cc, n) => ({ n, pts: Array.from({ length: 22 }, () => ({ x: mx, y: my, vx: 0, vy: 0 })) }));
+      const cols = [k.a, k.b, k.c];
+      for (const ch of chains) {
+        const off = (ch.n - 1) * 9; let tx = mx + off, ty = my + off * .6, far = 0;
+        ch.pts.forEach((p, i) => {
+          if (!i) { p.vx = (p.vx + (tx - p.x) * (.16 - ch.n * .025)) * .7; p.vy = (p.vy + (ty - p.y) * (.16 - ch.n * .025)) * .7; p.x += p.vx; p.y += p.vy; }
+          else { p.x += (tx - p.x) * .48; p.y += (ty - p.y) * .48; }
+          tx = p.x; ty = p.y; far = Math.max(far, Math.abs(p.x - ch.pts[0].x) + Math.abs(p.y - ch.pts[0].y));
+        });
+        if (far > 1.5 || now - mt < 200) alive = true;
+        if (far > 1.5) {
+          const P = ch.pts, L = [], Rr = [];
+          P.forEach((p, i) => { const q = P[Math.min(P.length - 1, i + 1)], o = P[Math.max(0, i - 1)], vx = q.x - o.x, vy = q.y - o.y, v = Math.hypot(vx, vy) || 1, w = 5.5 * Math.pow(1 - i / P.length, .8) * Math.min(1, i / 2 + .35); L.push([p.x - vy / v * w, p.y + vx / v * w]); Rr.push([p.x + vy / v * w, p.y - vx / v * w]); });
+          const tail = P[P.length - 1], g = c.createLinearGradient(P[0].x, P[0].y, tail.x, tail.y); g.addColorStop(0, css3(cols[ch.n], .85 * Math.min(1, far / 30))); g.addColorStop(1, css3(cols[ch.n], .08)); c.fillStyle = g;
+          const edge = E => { for (let i = 1; i < E.length; i++) c.quadraticCurveTo(E[i - 1][0], E[i - 1][1], (E[i - 1][0] + E[i][0]) / 2, (E[i - 1][1] + E[i][1]) / 2); };
+          c.beginPath(); c.moveTo(...L[0]); edge(L); Rr.reverse(); c.lineTo(...Rr[0]); edge(Rr); c.closePath(); c.fill();
+        }
+      }
+      if (!alive) chains = null;
+    } else {
+      const ms = pick.mouse === 'pixel' ? 620 : 1100;
+      bits = bits.filter(b => now - b.t < ms); alive = bits.length > 0;
+      for (const b of bits) {
+        const p = Math.max(0, (now - b.t) / ms);
+        if (pick.mouse === 'pixel') { const s = 15 * (1 - p * .55); c.fillStyle = css3([k.a, k.b, k.c][b.n % 3], .55 * (1 - p)); c.beginPath(); c.roundRect ? c.roundRect(b.x - s / 2, b.y - s / 2, s, s, 4) : c.rect(b.x - s / 2, b.y - s / 2, s, s); c.fill(); }
+        else { c.save(); c.globalAlpha = 1 - p * p; c.translate(b.x + Math.sin(p * 5 + b.n) * 12, b.y + p * 46); c.rotate(Math.sin(b.n) * .6 + p * 1.6); c.font = (19 - p * 7) + 'px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.s, 0, 0); c.restore(); }
+      }
+    }
+    if (alive) mraf = requestAnimationFrame(mouseFrame); else { mc.remove(); mc = null; }
+  };
+  const mouseStart = () => { if (!mc) { mc = Object.assign(document.createElement('canvas'), { id: 'bitsMouse' }); mc.setAttribute('aria-hidden', 'true'); document.body.append(mc); mctx = mc.getContext('2d'); } if (!mraf) mraf = requestAnimationFrame(mouseFrame); };
+  let count = 0;
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    mx = e.clientX; my = e.clientY; mt = performance.now();
+    if (pick.mouse === 'off' || !on()) { lx = null; return; }
+    if (lx === null) { lx = mx; ly = my; }
+    const d = Math.hypot(mx - lx, my - ly);
+    if (pick.mouse === 'glow') { const n = Math.min(12, Math.ceil(d / 9)); for (let i = 1; i <= n; i++) trail.push({ x: lx + (mx - lx) * i / n, y: ly + (my - ly) * i / n, t: mt }); if (trail.length > 90) trail.splice(0, trail.length - 90); lx = mx; ly = my; }
+    else if (pick.mouse === 'ribbon') { lx = mx; ly = my; }
+    else {
+      const gap = pick.mouse === 'pixel' ? 14 : 38; if (d < gap) return;
+      const n = Math.min(14, Math.floor(d / gap));
+      for (let i = 1; i <= n; i++) {
+        let x = lx + (mx - lx) * i / n, y = ly + (my - ly) * i / n;
+        if (pick.mouse === 'pixel') { x = Math.round(x / 15) * 15; y = Math.round(y / 15) * 15; if (bits.some(b => b.x === x && b.y === y && mt - b.t < 200)) continue; }
+        bits.push({ x, y, t: mt, n: count++, s: (window.paceSkinInfo ? window.paceSkinInfo(skin).icon : '') || '✦' });
+      }
+      if (bits.length > 80) bits.splice(0, bits.length - 80);
+      lx = mx; ly = my;
+    }
+    mouseStart();
+  }, { passive: true });
+
+  /* ================= 背景 ================= */
+  // these draw on the page's own background canvas (fxBg) in its own loop, so size, scale, hidden pages and the switch in 設定 are already handled
+  const shock = [];
+  addEventListener('pointerdown', e => { if (pick.back !== 'theme') { shock.push({ x: e.clientX, y: e.clientY, t: performance.now() }); if (shock.length > 4) shock.shift(); } }, { passive: true });
+  let dots = null, dotKey = '', near = 0, gl = null, t0 = performance.now();
+  const VERT = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }';
+  const NOISE = 'precision highp float; uniform vec2 R; uniform float T, D; uniform vec2 M; uniform vec3 A, B, C;' +
+    'float pm(float x) { return mod((x * 34. + 1.) * x, 289.); } float h(vec2 p) { p = mod(floor(p + .5), 289.); return fract(pm(pm(p.x) + p.y) / 41.); }' +
+    'float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + vec2(1., 1.)), f.x), f.y); }' +
+    'float f3(vec2 p) { return n(p) * .55 + n(p * 2.1 + 7.) * .3 + n(p * 4.3 - 3.) * .15; }';
+  const FRAG = {
+    aurora: NOISE + `void main() { vec2 u = gl_FragCoord.xy / R; float y = 1. - u.y, a = 0.; vec3 c = vec3(0.);
+      for (int k = 0; k < 3; k++) { float l = float(k), hem = .5 + l * .14 + (f3(vec2(u.x * (1.7 + l * .7) + T * .035 * (1. + l) + l * 9., T * .06 + l * 4.)) - .5) * .6 + .12 * exp(-pow((u.x - M.x) / .2, 2.));
+        float s = smoothstep(hem, hem - .62, y) * smoothstep(hem + .07, hem, y), r = .65 + .35 * n(vec2(u.x * 42. + l * 20., T * .35)), g = s * r * (1. - l * .2);
+        c += (k == 0 ? A : k == 1 ? B : C) * g; a += g; }
+      gl_FragColor = vec4(a > .001 ? c / a : A, clamp(a, 0., 1.) * mix(.8, .8, D)); }`,
+    silk: NOISE + `void main() { vec2 u = (gl_FragCoord.xy - .5 * R) / R.y; vec2 q = u * 1.15 + (M - .5) * .12; float w = f3(q + T * .05) * 2.2; q += vec2(w * .5, f3(q * 1.3 - T * .04) * .9);
+      float s = sin((q.x * .9 + q.y * 1.4) * 5. + w * 3. + T * .28), e = cos((q.x * .9 + q.y * 1.4) * 5. + w * 3. + T * .28), g = pow(max(0., s * .5 + .5), 3.) , v = .5 + .5 * sin(q.x * 2. + T * .1);
+      vec3 c = mix(A, mix(B, C, v), .5 + .5 * e); gl_FragColor = vec4(c + g * .3, (.1 + .55 * g) * mix(.6, .8, D)); }`
+  };
+  function shader(kind) {
+    if (gl && gl.kind === kind && !gl.x.isContextLost()) return gl;
+    const cv = document.createElement('canvas'), x = cv.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false, depth: false }); if (!x) return null;
+    const make = (type, src) => { const s = x.createShader(type); x.shaderSource(s, src); x.compileShader(s); if (!x.getShaderParameter(s, x.COMPILE_STATUS)) throw new Error(x.getShaderInfoLog(s)); return s; };
+    const pr = x.createProgram(); x.attachShader(pr, make(x.VERTEX_SHADER, VERT)); x.attachShader(pr, make(x.FRAGMENT_SHADER, FRAG[kind])); x.linkProgram(pr); x.useProgram(pr);
+    x.bindBuffer(x.ARRAY_BUFFER, x.createBuffer()); x.bufferData(x.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), x.STATIC_DRAW);
+    const at = x.getAttribLocation(pr, 'p'); x.enableVertexAttribArray(at); x.vertexAttribPointer(at, 2, x.FLOAT, false, 0, 0);
+    gl?.x.getExtension('WEBGL_lose_context')?.loseContext();
+    return gl = { kind, x, cv, u: n => x.getUniformLocation(pr, n) };
+  }
+  const BACK = {
+    waves(c, W, H, t, k) {
+      const gap = 34, rows = Math.ceil(H / gap) + 3, now = performance.now(), live = shock.filter(s => now - s.t < 1500); c.lineWidth = 1.6;
+      for (let n = 0; n < 3; n++) {   // every third line shares a colour and one path
+        c.strokeStyle = css3([k.a, k.b, k.c][n], k.dark ? .5 : .42); c.beginPath();
+        for (let r = -1 + n; r < rows; r += 3) for (let x = -24; x <= W + 24; x += 24) {
+          let y = r * gap + Math.sin(x * .006 + t * .55 + r * .21) * 19 + Math.sin(x * .013 - t * .38 + r * .5) * 8;
+          if (near > .01) { const dx = x - mx, dy = y - my, d = dx * dx + dy * dy; if (d < 52900) { const f = 1 - Math.sqrt(d) / 230; y += dy / (Math.abs(dy) + 26) * 46 * near * f * f; } }
+          for (const s of live) { const R = (now - s.t) * .6, q = Math.hypot(x - s.x, y - s.y) - R; if (Math.abs(q) < 70) y += Math.cos(q / 70 * 1.57) * 24 * (1 - R / 900); }
+          x === -24 ? c.moveTo(x, y) : c.lineTo(x, y);
+        }
+        c.stroke();
+      }
+    },
+    dots(c, W, H, t, k) {
+      const gap = 30, key = W + 'x' + H;
+      if (key !== dotKey) { dotKey = key; dots = []; for (let y = gap / 2; y < H; y += gap) for (let x = gap / 2; x < W; x += gap) dots.push({ x, y, ox: 0, oy: 0, vx: 0, vy: 0 }); }
+      const now = performance.now(), still = [];
+      for (const p of dots) {
+        const dx = p.x + p.ox - mx, dy = p.y + p.oy - my, d = Math.hypot(dx, dy) || 1, f = near > .01 && d < 130 ? (1 - d / 130) * near : 0;
+        if (f) { p.vx += dx / d * f * 2.4; p.vy += dy / d * f * 2.4; }
+        for (const s of shock) { const R = (now - s.t) * .6; if (R > 800) continue; const sx = p.x - s.x, sy = p.y - s.y, q = Math.hypot(sx, sy) || 1; if (Math.abs(q - R) < 34) { const g = 3 * (1 - R / 800); p.vx += sx / q * g; p.vy += sy / q * g; } }
+        p.vx = (p.vx - p.ox * .07) * .86; p.vy = (p.vy - p.oy * .07) * .86; p.ox += p.vx; p.oy += p.vy;
+        const m = Math.min(1, f + Math.hypot(p.ox, p.oy) / 26), r = 1.9 + 3 * m;
+        if (m < .04) { still.push(p); continue; }
+        c.fillStyle = css3(m > .3 ? k.b : k.a, (k.dark ? .4 : .34) + .5 * m); c.beginPath(); c.arc(p.x + p.ox, p.y + p.oy, r, 0, 6.283); c.fill();
+      }
+      c.fillStyle = css3(k.a, k.dark ? .4 : .34); c.beginPath(); for (const p of still) c.rect(p.x - 1.7, p.y - 1.7, 3.4, 3.4); c.fill();   // resting dots in one go
+    },
+    gl(c, W, H, t, k, kind) {
+      const g = shader(kind); if (!g) return BACK.waves(c, W, H, t, k);
+      const w = Math.max(160, Math.round(W / 3)), h = Math.max(120, Math.round(H / 3)), x = g.x;   // soft shapes: a third of the size looks the same and costs a ninth
+      if (g.cv.width !== w || g.cv.height !== h) { g.cv.width = w; g.cv.height = h; }
+      x.viewport(0, 0, w, h); x.clearColor(0, 0, 0, 0); x.clear(x.COLOR_BUFFER_BIT); x.uniform2f(g.u('R'), w, h); x.uniform1f(g.u('T'), t); x.uniform1f(g.u('D'), k.dark ? 1 : 0); x.uniform2f(g.u('M'), mx / W, 1 - my / H);
+      // soft blends only between near neighbours: accent and first companion, lighter on light themes (opposite colours would meet in grey)
+      const lift = (c, w) => c.map(v => (v + (255 - v) * w) / 255), mid = k.a.map((v, i) => v * .45 + k.b[i] * .55);
+      x.uniform3f(g.u('A'), ...lift(k.a, k.dark ? 0 : .3)); x.uniform3f(g.u('B'), ...lift(k.b, k.dark ? 0 : .15)); x.uniform3f(g.u('C'), ...lift(mid, k.dark ? 0 : .42)); x.drawArrays(x.TRIANGLES, 0, 3);
+      c.imageSmoothingEnabled = true; c.drawImage(g.cv, 0, 0, W, H);
+    }
+  };
+  if (typeof drawBg === 'function' && typeof fx !== 'undefined') {
+    const draw0 = drawBg; let broken = false, odd = false;
+    window.drawBg = function (ctx) {
+      if (pick.back === 'theme' || broken) return draw0(ctx);
+      if (pick.back === 'waves' && (odd = !odd)) return;   // slow water: every second frame is enough, and the page stays smooth
+      const now = performance.now(), k = now3(now); near += ((now - mt < 1600 ? 1 : 0) - near) * .06;
+      ctx.clearRect(0, 0, fx.w, fx.h); ctx.globalAlpha = 1;
+      try { const t = (now - t0) / 1000; pick.back === 'waves' || pick.back === 'dots' ? BACK[pick.back](ctx, fx.w, fx.h, t, k) : BACK.gl(ctx, fx.w, fx.h, t, k, pick.back); }
+      catch (e) { broken = true; console.warn('background', e); }
+    };
+  }
+
+  /* ================= 方塊 ================= */
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || e.buttons) return;
+    const el = e.target.closest ? e.target.closest('.task, .goal, .wish, .kpi') : null; if (!el || !el.classList.contains('bits-lit')) return;
+    const w = el.offsetWidth, h = el.offsetHeight, r = el.getBoundingClientRect(), most = Math.min(6, 900 / w * 2.2);   // wide rows lean less
+    el.style.setProperty('--bits-ry', (((e.clientX - r.left) / w - .5) * 2 * most).toFixed(2) + 'deg'); el.style.setProperty('--bits-rx', ((.5 - (e.clientY - r.top) / h) * 2 * most).toFixed(2) + 'deg');
+  }, { passive: true });
+
+  const markNow = () => {
+    const d = new Date(), m = d.getHours() * 60 + d.getMinutes(), day = (d.getDay() + 6) % 7;
+    const cur = typeof state !== 'undefined' && state.week && isThisWeek() ? state.week.blocks.find(b => b.day === day && !b.done && !b.skipped && !b.failed && toMin(b.start) <= m && m < toMin(b.start) + b.minutes) : null;
+    document.querySelectorAll('#grid .blk').forEach(el => el.classList.toggle('bits-now', !!cur && el.dataset.drag === 'block:' + cur.id));
+  };
+  if ($('grid')) { new MutationObserver(() => { try { markNow(); } catch (e) {} }).observe($('grid'), { childList: true }); setInterval(() => { try { if (!document.hidden) markNow(); } catch (e) {} }, 30000); try { markNow(); } catch (e) {} }
+
+  // a tick that springs up where you ticked; it floats above the list, because the row itself moves away at once
+  document.addEventListener('change', e => {
+    const el = e.target; if (!el.matches || !el.matches('.round') || !el.checked || !on() || el.closest('dialog')) return;
+    const r = el.getBoundingClientRect(); if (!r.width) return;
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 32 32'); s.setAttribute('class', 'bits-tick'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<path d="M7 17 L14 24 L26 9"/>';
+    s.style.left = r.left + r.width / 2 + 'px'; s.style.top = r.top + r.height / 2 + 'px'; document.body.append(s);
+    s.firstChild.animate([{ strokeDashoffset: 40 }, { strokeDashoffset: 0 }], { duration: 260, delay: 60, easing: 'ease-out', fill: 'both' });
+    s.animate([{ transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1.25)', opacity: 1, offset: .35 }, { transform: 'scale(.95)', offset: .5 }, { transform: 'scale(1)', opacity: 1, offset: .7 }, { transform: 'scale(1) translateY(-16px)', opacity: 0 }], { duration: 850, easing: 'ease-out' });
+    setTimeout(() => s.remove(), 840);
+  }, true);
+
+  // the timer's digits roll; its text stays the same for anything that reads it
+  const time = $('fTime');
+  if (time) {
+    let before = time.textContent;
+    new MutationObserver(() => {
+      const text = time.textContent; if (time.children.length || text === before) return;   // our own letters, or nothing new
+      const old = before; before = text; if (!on() || !time.getClientRects().length) return;
+      time.replaceChildren(...Array.from(text).map((ch, i) => { const s = document.createElement('span'); s.className = 'bits-digit'; s.textContent = ch; if (old[i] !== ch && old.length === text.length) s.animate([{ transform: 'translateY(-26%)', opacity: 0, filter: 'blur(3px)' }, { transform: 'translateY(3%)', opacity: 1, offset: .7 }, { transform: 'none', opacity: 1, filter: 'blur(0)' }], { duration: 380, easing: 'cubic-bezier(.2, .8, .3, 1)' }); return s; }));
+    }).observe(time, { childList: true });
+  }
+
+  /* ================= 輸入 ================= */
+  const qa = $('qa');
+  if (qa && !reduce.matches) {
+    const lines = () => window.paceLang && window.paceLang() === 'en' ? ['Quick add, press Enter', 'tomorrow 19:00 maths 50分', 'vocab 30分 12/20'] : ['快速新增，按 Enter', '明天 19:00 數學題目 50分', '週五前 英文作業 30分', '每週 背單字 20分'];
+    const rest = qa.placeholder; let line = 0, at = 0, back = false;
+    const type = () => {
+      let wait = 1500;
+      if (!on() || qa.value || document.activeElement === qa || !qa.getClientRects().length) { if (qa.placeholder !== rest && document.activeElement !== qa) qa.placeholder = rest; at = 0; back = false; }
+      else {
+        const L = lines(), text = Array.from(L[line % L.length]);
+        if (!back) { at++; qa.placeholder = text.slice(0, at).join('') + (at < text.length ? '▏' : ''); wait = 85; if (at >= text.length) { back = true; wait = 2600; } }
+        else { at -= 2; if (at <= 0) { at = 0; back = false; line++; wait = 350; } else wait = 35; qa.placeholder = text.slice(0, Math.max(1, at)).join('') + '▏'; }
+      }
+      setTimeout(type, wait);
+    };
+    setTimeout(type, 2500);
+    qa.addEventListener('focus', () => { qa.placeholder = rest; });
+  }
+
+  /* ================= 送出 ================= */
+  function plane(x, y, tx, ty, land) {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'bits-plane'); s.setAttribute('aria-hidden', 'true');
+    s.innerHTML = '<path fill="currentColor" d="M2.2 11.2 21.4 2.6c.6-.3 1.2.4.9 1L13.8 21.8c-.3.7-1.3.6-1.5-.1l-2-7.1-7.9-2c-.8-.2-.9-1.1-.2-1.4z"/><path d="M10.3 14.6 21.6 3" stroke="rgba(255,255,255,.75)" stroke-width="1.2" fill="none"/>';
+    document.body.append(s);
+    const cx = (x + tx) / 2 + (tx > x ? 60 : 190), cy = Math.min(y, ty) - 130, frames = [];   // an arc, nose along the path
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20, u = 1 - t, px = u * u * x + 2 * u * t * cx + t * t * tx, py = u * u * y + 2 * u * t * cy + t * t * ty, vx = 2 * u * (cx - x) + 2 * t * (tx - cx), vy = 2 * u * (cy - y) + 2 * t * (ty - cy);
+      frames.push({ transform: `translate(${(px - 17).toFixed(1)}px, ${(py - 17).toFixed(1)}px) rotate(${(Math.atan2(vy, vx) * 57.3 + 45).toFixed(1)}deg) scale(${(t < .12 ? .3 + t * 8 : 1.26 - t * .7).toFixed(2)})`, opacity: t > .93 ? 0 : 1 });
+    }
+    s.animate(frames, { duration: 900, easing: 'cubic-bezier(.45, .05, .4, 1)', fill: 'forwards' });
+    setTimeout(() => { s.remove(); if (land) land(); }, 880);
+  }
+  document.addEventListener('submit', e => {
+    if (e.target.id !== 'quickAdd') return;
+    const typed = qa.value.trim(); if (!typed || !on()) return;
+    const r = qa.getBoundingClientRect(), had = new Set([...document.querySelectorAll('#tasks .round[data-tdone], #grid .blk[data-drag]')].map(e => e.dataset.tdone || e.dataset.drag));
+    const look = n => {   // wait for the app to take it: the box empties and a new task or block appears
+      if (qa.value) { if (n < 8) setTimeout(() => look(n + 1), 60); return; }
+      const el = [...document.querySelectorAll('#tasks .round[data-tdone], #grid .blk[data-drag]')].find(e => !had.has(e.dataset.tdone || e.dataset.drag) && e.getClientRects().length);
+      const box = el && (el.closest('.task') || el), t = box && box.getBoundingClientRect(), seen = t && t.bottom > 0 && t.top < innerHeight;
+      plane(r.right - 40, r.top + r.height / 2, seen ? t.left + Math.min(120, t.width / 2) : innerWidth - 50, seen ? t.top + Math.min(24, t.height / 2) : 40, () => {
+        if (seen && box.isConnected) box.animate([{ boxShadow: '0 0 0 0 var(--accent)', scale: '1' }, { boxShadow: '0 0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)', scale: '1.03', offset: .35 }, { boxShadow: '0 0 0 12px transparent', scale: '1' }], { duration: 620, easing: 'ease-out' });
+      });
+    };
+    setTimeout(() => look(0), 60);
+  }, true);
+  if (typeof toast === 'function' && $('toast')) {
+    const toast0 = toast;
+    window.toast = function () { const r = toast0.apply(this, arguments), el = $('toast'); el.classList.remove('bits-fuse'); void el.offsetWidth; el.classList.add('bits-fuse'); return r; };
+  }
+
+  /* ================= 選單 ================= */
+  let here = document.querySelector('.workspace-nav [aria-current="page"]');
+  const nav = document.querySelector('.workspace-nav');
+  if (nav) new MutationObserver(() => {
+    const to = nav.querySelector('[aria-current="page"]'); if (!to || to === here) return;
+    const from = here; here = to; if (!from || !on() || !from.getClientRects().length || !to.getClientRects().length) return;
+    const a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), p = document.createElement('i'); p.className = 'bits-pill'; p.setAttribute('aria-hidden', 'true'); document.body.append(p);
+    const top = Math.min(a.top, b.top), tall = Math.max(a.bottom, b.bottom) - top, at = (r, y, h, o) => ({ transform: `translate(${r.left}px, ${y}px)`, width: r.width + 'px', height: h + 'px', opacity: o });
+    const mid = at(b, top, tall, .3); mid.offset = .42;
+    p.animate([at(a, a.top, a.height, .34), mid, at(b, b.top, b.height, 0)], { duration: 520, easing: 'cubic-bezier(.4, 0, .2, 1)' }); setTimeout(() => p.remove(), 515);
+  }).observe(nav, { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+
+  /* ================= 設定 ================= */
+  const anchor = $('fxToggle')?.closest('label');
+  if (anchor) {
+    const box = document.createElement('div'); box.className = 'pref-grid'; box.id = 'bitsPrefs';
+    for (const [k, name, list] of [['mouse', '滑鼠拖尾', MICE], ['back', '動態背景', BACKS], ['title', '標題動畫', TITLES]]) {
+      const label = document.createElement('label'), sel = document.createElement('select'); sel.id = 'bits-' + k;
+      for (const [v, t] of list) sel.add(new Option(t, v)); sel.value = pick[k];
+      sel.addEventListener('change', () => { pick[k] = sel.value; set(k, sel.value); trail = []; bits = []; chains = null; if (typeof kickFx === 'function' && fxOn) kickFx(); });
+      label.append(name, sel); box.append(label);
+    }
+    anchor.after(box);
+  }
 })();
 </script>
 </body></html>

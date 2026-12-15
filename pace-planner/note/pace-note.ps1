@@ -453,8 +453,8 @@ function Get-Today {
           </DockPanel>
           <Border x:Name="Accent" Height="3" CornerRadius="2" Margin="0,8,0,0" HorizontalAlignment="Left" Width="64"/>
           <TextBlock x:Name="Holiday" FontSize="12" FontWeight="Bold" Margin="0,8,0,0" Visibility="Collapsed"/>
-          <Border x:Name="FocusCard" CornerRadius="16" Padding="14,12" Margin="0,12,0,0" Visibility="Collapsed">
-            <Border.Effect><DropShadowEffect x:Name="FocusGlow" BlurRadius="20" ShadowDepth="0" Opacity="0.45"/></Border.Effect>
+          <Border x:Name="FocusCard" CornerRadius="16" Padding="14,12" Margin="0,12,0,0" BorderThickness="1" Visibility="Collapsed">
+            <Border.Effect><DropShadowEffect x:Name="FocusGlow" BlurRadius="14" ShadowDepth="1" Direction="270" Opacity="0.16"/></Border.Effect>
             <StackPanel>
               <DockPanel>
                 <TextBlock x:Name="FRound" DockPanel.Dock="Right" FontSize="11" FontWeight="Bold" Foreground="#DDFFFFFF" VerticalAlignment="Center"/>
@@ -462,7 +462,7 @@ function Get-Today {
               </DockPanel>
               <TextBlock x:Name="FName" FontSize="15" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,3,0,0"/>
               <TextBlock x:Name="FTime" FontSize="42" FontWeight="Bold" FontFamily="Segoe UI Semibold" Foreground="White" Margin="0,0,0,4"/>
-              <Grid Height="6"><Border CornerRadius="3" Background="#40FFFFFF"/><Border x:Name="FBar" HorizontalAlignment="Left" CornerRadius="3" Background="White" Width="0"/></Grid>
+              <Grid Height="6"><Border x:Name="FTrack" CornerRadius="3"/><Border x:Name="FBar" HorizontalAlignment="Left" CornerRadius="3" Background="White" Width="0"/></Grid>
               <TextBlock x:Name="FAll" FontSize="11" Foreground="#E6FFFFFF" Margin="0,7,0,0" TextWrapping="Wrap"/>
               <UniformGrid x:Name="FActs" Rows="1" Margin="-3,12,-3,0"/>
             </StackPanel>
@@ -510,7 +510,7 @@ function Get-Today {
 </Window>
 '@
 $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-$ui = @{}; foreach ($n in 'Root', 'Slide', 'Note', 'NoteShadow', 'Glow', 'Head', 'FoldAll', 'FoldRot', 'Clock', 'DateText', 'Brand', 'Accent', 'Holiday', 'FocusCard', 'FocusGlow', 'FLabel', 'FName', 'FRound', 'FTime', 'FBar', 'FAll', 'FActs',
+$ui = @{}; foreach ($n in 'Root', 'Slide', 'Note', 'NoteShadow', 'Glow', 'Head', 'FoldAll', 'FoldRot', 'Clock', 'DateText', 'Brand', 'Accent', 'Holiday', 'FocusCard', 'FocusGlow', 'FLabel', 'FName', 'FRound', 'FTime', 'FTrack', 'FBar', 'FAll', 'FActs',
         'NowCard', 'NowStrip', 'NowLabel', 'NowName', 'NowLeft', 'NowBarBox', 'NowTrack', 'NowBar', 'NowActs', 'Body', 'BodyScale', 'NextHead', 'NextChev', 'NextRot', 'NextTitle', 'NextBadge', 'NextCount', 'NextList', 'NextScale',
         'TaskHead', 'TaskChev', 'TaskRot', 'TaskTitle', 'TaskBadge', 'TaskCount', 'TaskList', 'TaskScale', 'AddBox', 'AddMode', 'AddGo', 'AddText', 'AddHint', 'Foot') { $ui[$n] = $win.FindName($n) }
 
@@ -599,15 +599,17 @@ function Render-Focus($p) {
     $sig = "$brk|$($v.paused)|$($p.accent)"
     if ($sig -ne $script:focusSig) {
         $script:focusSig = $sig
-        $ui.FocusCard.Background = $(if ($brk) { Grad '#2E8B57' '#1F6B45' 60 } else { Grad $p.accent $p.accent2 30 })
-        $ui.FocusGlow.Color = Col $(if ($brk) { '#2E8B57' } else { $p.accent })
+        # same idea as the website's timer: a quiet panel in the theme's tint; the accent marks only the progress and the main button. A break is a deeper tint.
+        $tint = if ($brk) { 0.17 } else { 0.05 }; $base = Col $(if ($p.dark) { $p.bg1 } else { '#FFFFFF' }); $ac = Col $p.accent
+        $ui.FocusCard.Background = Brush ('#{0:X2}{1:X2}{2:X2}' -f [int]($base.R + ($ac.R - $base.R) * $tint), [int]($base.G + ($ac.G - $base.G) * $tint), [int]($base.B + ($ac.B - $base.B) * $tint)); $ui.FocusCard.BorderBrush = Alpha $p.accent 0x3C
+        $ui.FocusGlow.Color = Col $(if ($p.dark) { '#000000' } else { $p.accent })
         $ui.FActs.Children.Clear()
-        $on = if ($p.dark -and -not $brk) { $p.bg2 } else { '#FFFFFF' }
-        foreach ($n in 'FLabel', 'FName', 'FRound', 'FTime', 'FAll') { $ui[$n].Foreground = Brush $on }; $ui.FBar.Background = Brush $on
-        $pb = Alpha $on 0x2E; $pf = Brush $on; $main = Brush $(if ($brk) { '#1F6B45' } elseif ($p.dark) { $p.fg } else { $p.accent })
+        $ui.FLabel.Foreground = Brush $p.accent; $ui.FName.Foreground = Brush $p.fg; $ui.FTime.Foreground = Brush $(if ($brk) { $p.accent } else { $p.fg }); foreach ($n in 'FRound', 'FAll') { $ui[$n].Foreground = Brush $p.sub }
+        $ui.FBar.Background = Brush $p.accent; $ui.FTrack.Background = Alpha $p.accent 0x2B
+        $pb = Alpha $p.accent 0x1C; $pf = Brush $p.fg
         if ($v.paused) { [void]$ui.FActs.Children.Add((New-Btn $IC.play '繼續' $pb $pf '' { Start-Act @{ op = 'resume' } })) } else { [void]$ui.FActs.Children.Add((New-Btn $IC.pause '暫停' $pb $pf '' { Start-Act @{ op = 'pause' } })) }
         if ($brk -and -not $v.paused) { [void]$ui.FActs.Children.Add((New-Btn $IC.next '跳過' $pb $pf '' { Start-Act @{ op = 'skip' } })) }
-        $done = New-Btn $IC.check '完成' (Brush $on) $main '#000000' { Start-Act @{ op = 'done' } }; $done.Effect.Opacity = 0.18; [void]$ui.FActs.Children.Add($done)
+        $done = New-Btn $IC.check '完成' (Brush $p.accent) (Brush $(if ($p.dark) { $p.bg2 } else { '#FFFFFF' })) '#000000' { Start-Act @{ op = 'done' } }; $done.Effect.Opacity = 0.18; [void]$ui.FActs.Children.Add($done)
         [void]$ui.FActs.Children.Add((New-Btn $IC.stop '停止' $pb $pf '' { Start-Act @{ op = 'stop' } }))
         # a slow breathing glow while the timer runs
         if ($v.paused) { $ui.FocusGlow.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::OpacityProperty, $null); $ui.FocusGlow.Opacity = 0.15 }

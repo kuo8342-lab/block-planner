@@ -61,5 +61,12 @@ rep("  const late = h >= 23 && m >= 30 || h < 3;\n  const msg = late ? `已經 $
 rep('<input type="checkbox" id="prefNight"> 23:00 後每 10 分鐘晚睡警告（', '<input type="checkbox" id="prefNight"> 22:45 收尾提醒，23:00 後每 10 分鐘晚睡警告（');
 rep('</body>', '<script data-pace="a-guard.js">window.GUARD_A = true;\n' + read('a-guard.js') + '</script>\n</body>');
 
+/* 6a. the focus timer's card: light panel and this session's timeline */
+rep('</body>', '<script data-pace="c-tidy.js">' + read('c-tidy.js') + '</script>\n</body>');   // task cards: details fold away
+rep('</body>', '<script data-pace="c-focus-card.js">' + read('c-focus-card.js') + '</script>\n</body>');
+
+/* 6. small effects adapted from React Bits, with its license text (the page has no second file to keep it in) */
+rep('</body>', '<script data-pace="c-bits.js">/*\n' + read('react-bits-license.txt').replace(/\*\//g, '* /') + '*/\n' + read('c-bits.js') + '</script>\n<script data-pace="c-bits-play.js">' + read('c-bits-play.js') + '</script>\n</body>');
+
 fs.writeFileSync(out, s);
 console.log('built', out, (s.length / 1024).toFixed(0) + ' KB');

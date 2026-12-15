@@ -355,7 +355,10 @@ rep('</body>', '<script data-pace-ui="c-zen.js">window.PACE_SOUND_BASE = "sounds
 rep('</body>', '<script data-pace-ui="c-rest.js">' + fs.readFileSync(path.join(__dirname, 'c-rest.js'), 'utf8') + '</script>\n</body>');   // rest suggestions
 rep('</body>', '<script data-pace-ui="c-folder.js">' + fs.readFileSync(path.join(__dirname, 'c-folder.js'), 'utf8') + '</script>\n</body>');   // pull A's newest backup file out of a folder
 rep('</body>', '<script data-pace-ui="a-guard.js">' + fs.readFileSync(path.join(__dirname, 'a-guard.js'), 'utf8') + '</script>\n</body>');   // who has to agree, daily question, wrap-up, calibration, cap, code gate
-rep('</body>', '<script data-pace-ui="c-bits.js">' + fs.readFileSync(path.join(__dirname, 'c-bits.js'), 'utf8') + '</script>\n</body>');   // small effects adapted from React Bits
+rep('</body>', '<script data-pace-ui="c-tidy.js">' + fs.readFileSync(path.join(__dirname, 'c-tidy.js'), 'utf8') + '</script>\n</body>');   // task cards: details fold away
+rep('</body>', '<script data-pace-ui="c-sling.js">' + fs.readFileSync(path.join(__dirname, 'c-sling.js'), 'utf8') + '</script>\n</body>');   // group chat: slingshot send button
+rep('</body>', '<script data-pace-ui="c-focus-card.js">' + fs.readFileSync(path.join(__dirname, 'c-focus-card.js'), 'utf8') + '</script>\n</body>');   // the focus timer's card: light panel + this session's timeline
+rep('</body>', '<script data-pace-ui="c-bits.js">' + fs.readFileSync(path.join(__dirname, 'c-bits.js'), 'utf8') + '</script>\n<script data-pace-ui="c-bits-play.js">' + fs.readFileSync(path.join(__dirname, 'c-bits-play.js'), 'utf8') + '</script>\n</body>');   // small effects adapted from React Bits
 /* contact address for reports and the privacy policy: pace-build/contact.txt (one line). Without it the report links stay hidden. */
 const contact = (fs.existsSync(path.join(__dirname, 'contact.txt')) ? fs.readFileSync(path.join(__dirname, 'contact.txt'), 'utf8').trim() : '') || process.env.PACE_CONTACT || '';
 if (contact && !/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(contact)) throw new Error('contact.txt is not an email address');

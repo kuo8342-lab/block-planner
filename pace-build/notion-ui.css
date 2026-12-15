@@ -5,8 +5,8 @@
   --muted:#6f6e6b; --line:#e9e9e7; --line-soft:#f0f0ed;
   --accent:#43866b; --accent-ink:#32664f; --accent-on:#ffffff; --accent-soft:#edf6f0;
   --danger:#b13b37; --shadow:none;
-  --f-body:Inter,"Noto Sans TC",-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft JhengHei",sans-serif;
-  --f-mono:Inter,"Noto Sans TC",ui-monospace,Consolas,monospace;
+  --f-body:Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --f-mono:Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
   --rail-width:288px;
 }
 body[data-skin="default"] {
