@@ -368,6 +368,10 @@ const NOTE_VERSION = (() => { const [a, b] = ['pace-note.ps1', 'pace-note.vbs'].
 rep('<head>', '<head>\n<script>window.PACE_NOTE_VERSION = ' + JSON.stringify(NOTE_VERSION) + ';</script>');
 rep('<head>', '<head>\n<script>window.PACE_CONTACT = ' + JSON.stringify(contact) + ';</script>');
 if (!contact) console.warn('WARNING: no contact email (pace-build/contact.txt): report links are hidden and the privacy page has no address');
+rep('<link rel="stylesheet" href="https://fonts.googleapis.com', '<link rel="stylesheet" media="print" data-late-font href="https://fonts.googleapis.com');   // c-boot-done.js turns it on
+/* opening screen: first and last thing in <body>, so the base layout is never seen while the rest loads */
+rep('<body>', '<body>\n<script data-pace-ui="c-boot.js">' + fs.readFileSync(path.join(__dirname, 'c-boot.js'), 'utf8') + '</script>');
+rep('</body>', '<script data-pace-ui="c-boot-done.js">' + fs.readFileSync(path.join(__dirname, 'c-boot-done.js'), 'utf8') + '</script>\n</body>');
 fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'index.html'), s.replace(/\r\n/g, '\n'));
 { const from = path.join(__dirname, '../pace-note'), to = path.join(out, 'note');   // Windows desktop note: installer + the two files it fetches

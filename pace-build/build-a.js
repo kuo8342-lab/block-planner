@@ -68,5 +68,10 @@ rep('</body>', '<script data-pace="c-focus-card.js">' + read('c-focus-card.js') 
 /* 6. small effects adapted from React Bits, with its license text (the page has no second file to keep it in) */
 rep('</body>', '<script data-pace="c-bits.js">/*\n' + read('react-bits-license.txt').replace(/\*\//g, '* /') + '*/\n' + read('c-bits.js') + '</script>\n<script data-pace="c-bits-play.js">' + read('c-bits-play.js') + '</script>\n</body>');
 
+/* 7. opening screen: first and last thing in <body> */
+rep('<link rel="stylesheet" href="https://fonts.googleapis.com', '<link rel="stylesheet" media="print" data-late-font href="https://fonts.googleapis.com');   // c-boot-done.js turns it on
+rep('</head><body>\n', '</head><body>\n<script data-pace="c-boot.js">' + read('c-boot.js') + '</script>\n');
+rep('</body>', '<script data-pace="c-boot-done.js">' + read('c-boot-done.js') + '</script>\n</body>');
+
 fs.writeFileSync(out, s);
 console.log('built', out, (s.length / 1024).toFixed(0) + ' KB');
