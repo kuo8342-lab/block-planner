@@ -16,7 +16,7 @@
     { id: 'maple', name: '楓葉島', icon: '🍁', grass: ['#c9c56a', '#8a9a3e'], leaf: ['#d9482b', '#f08a3c', '#f6c453'], bloom: ['#ffd166', '#f08a3c', '#fff3c4'], sky: ['#3b2a5e', '#b0577a', '#ffb36b'] },
     { id: 'snow', name: '雪松島', icon: '❄️', grass: ['#f2f8ff', '#b9cde6'], leaf: ['#2f6f6a', '#4b9a8f', '#e9f4ff'], bloom: ['#bfe3ff', '#ffffff', '#9ad0ff'], sky: ['#16224f', '#3f5fa8', '#b9c8f0'] },
     { id: 'tropic', name: '熱帶島', icon: '🏝️', grass: ['#9be07a', '#3fae6a'], leaf: ['#1f9d6b', '#38c48a', '#9af0b8'], bloom: ['#ff6b6b', '#ffd166', '#ff9f1c'], sky: ['#1d3b7a', '#3aa0c8', '#ffd08a'] },
-    { id: 'lavender', name: '薰衣草島', icon: '💜', grass: ['#a9d98f', '#5fa06a'], leaf: ['#7a5cc8', '#9d84e0', '#cdbdf5'], bloom: ['#b39ddb', '#ffffff', '#e1bee7'], sky: ['#2a2468', '#7d62c0', '#f5b6c8'] }
+    { id: 'lavender', name: '薰衣草島', icon: window.PACE_SPIKE || '🌿', grass: ['#a9d98f', '#5fa06a'], leaf: ['#7a5cc8', '#9d84e0', '#cdbdf5'], bloom: ['#b39ddb', '#ffffff', '#e1bee7'], sky: ['#2a2468', '#7d62c0', '#f5b6c8'] }
   ];
   // the 24 things, in the order they appear. [kind, dx, dy, scale, 名稱]; dx/dy are measured from the middle of the island
   const THINGS = [

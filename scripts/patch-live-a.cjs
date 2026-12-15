@@ -14,6 +14,7 @@ for (const [a, b] of [['family=IBM+Plex+Mono:wght@500;600', 'family=Figtree:wght
 }
 if (s.split('</body>').length !== 2) throw new Error('expected one </body>');
 if (!s.includes('data-late-font')) { const l = '<link rel="stylesheet" href="https://fonts.googleapis.com'; if (s.split(l).length !== 2) throw new Error('font link not found once'); s = s.replace(l, '<link rel="stylesheet" media="print" data-late-font href="https://fonts.googleapis.com'); }   // c-boot-done.js turns it on
+{ const P = '<script data-pace="c-skins.js">window.PACE_KEEP_ORIGINAL_WORDS = true;\n', a = s.indexOf(P), z = s.indexOf('</script>\n', a); if (a < 0) throw new Error('c-skins.js block not found'); s = s.slice(0, a) + P + rd('c-skins.js') + s.slice(z); }   // themes: same file as C
 const license = '/*\n' + rd('react-bits-license.txt').replace(/\*\//g, '* /') + '*/\n';
 const block = FILES.map(f => '<script data-pace="' + f + '">' + (f === 'c-bits.js' ? license : '') + rd(f) + '</script>\n').join('');
 if (s.split('</head><body>\n').length !== 2) throw new Error('expected one start of body');

@@ -523,10 +523,19 @@
   };
 
   /* ---------- how finished blocks are counted, per theme ---------- */
+  // a lavender-coloured flower spike; phones and computers from before 2023 cannot draw it (an empty box, always in the text colour), they get a herb
+  const SPIKE = (() => {
+    try {
+      const x = Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true }); x.font = '18px sans-serif'; x.textBaseline = 'top'; x.fillStyle = '#000'; x.fillText('🪻', 1, 2);
+      const d = x.getImageData(0, 0, 24, 24).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40 && Math.abs(d[i + 1] - d[i + 2]) > 24) return '🪻';
+    } catch (e) {}
+    return '🌿';
+  })();
+  window.PACE_SPIKE = SPIKE;
   const UNITS = {
     default: ['🌱', '萌發 {n} 株新芽', '生機'], night: ['⭐', '亮起 {n} 顆星', '亮度'], sakura: ['🌸', '綻放 {n} 朵櫻花', '花開'],
     ocean: ['🫧', '躍動 {n} 顆氣泡', '潛水深度'], matcha: ['🍵', '沏好 {n} 碗抹茶', '茶韻'], neon: ['⚡', '充能 {n} 座晶柱', '能量'],
-    sunset: ['🏮', '升起 {n} 盞天燈', '暮光'], forest: ['🌲', '種下 {n} 棵古樹', '森林覆蓋'], lavender: ['💜', '盛開 {n} 穗薰衣草', '花香'],
+    sunset: ['🏮', '升起 {n} 盞天燈', '暮光'], forest: ['🌲', '種下 {n} 棵古樹', '森林覆蓋'], lavender: [SPIKE, '盛開 {n} 穗薰衣草', '花香'],
     aurora: ['🌌', '舞動 {n} 道極光', '極光強度'], snow: ['❄️', '凝結 {n} 朵冰晶', '積雪'], coffee: ['☕', '拉花 {n} 杯拿鐵', '醇香'],
     desert: ['🌵', '盛放 {n} 株仙人掌', '綠洲'], candy: ['🍬', '珍藏 {n} 顆甜點', '甜度'], galaxy: ['🪐', '探索 {n} 顆行星', '航行距離'],
     autumn: ['🍁', '染紅 {n} 片秋楓', '秋意'], rain: ['🏙️', '點亮 {n} 扇夜窗', '萬家燈火'], ink: ['🖌️', '題下 {n} 枝寒梅', '墨韻']
@@ -549,10 +558,10 @@
     forest: { cols: ['#4ade80', '#22c55e', '#fef08a', '#86efac', '#15803d'], shapes: ['leaf', 'sparkle', 'circle'] },
     snow: { cols: ['#38bdf8', '#7dd3fc', '#ffffff', '#bae6fd', '#0284c7'], shapes: ['snowflake', 'sparkle', 'circle'] },
     ocean: { cols: ['#38bdf8', '#0ea5e9', '#ffffff', '#7dd3fc', '#a5f3fc'], shapes: ['bubble', 'sparkle', 'circle'] },
-    candy: { cols: ['#f472b6', '#c084fc', '#fde047', '#67e8f9', '#fb7185'], shapes: ['heart', 'sparkle', 'circle'] },
+    candy: { cols: ['#f472b6', '#c084fc', '#fde047', '#67e8f9', '#fb7185'], shapes: ['circle', 'sparkle', 'circle'] },
     galaxy: { cols: ['#c084fc', '#818cf8', '#f472b6', '#38bdf8', '#fef08a'], shapes: ['sparkle', 'star', 'circle'] },
     matcha: { cols: ['#84cc16', '#65a30d', '#fef08a', '#d9f99d', '#4d7c0f'], shapes: ['leaf', 'petal', 'circle'] },
-    coffee: { cols: ['#b45309', '#d97706', '#fef3c7', '#78350f', '#fde68a'], shapes: ['heart', 'sparkle', 'circle'] },
+    coffee: { cols: ['#b45309', '#d97706', '#fef3c7', '#78350f', '#fde68a'], shapes: ['circle', 'sparkle', 'circle'] },
     sunset: { cols: ['#fb923c', '#f87171', '#fbbf24', '#f43f5e', '#fda4af'], shapes: ['sparkle', 'petal', 'circle'] },
     aurora: { cols: ['#2dd4bf', '#a78bfa', '#34d399', '#67e8f9', '#c084fc'], shapes: ['sparkle', 'star', 'circle'] },
     neon: { cols: ['#00e5ff', '#ff3d81', '#39ff14', '#ffff00', '#ffffff'], shapes: ['sparkle', 'rect', 'star'] },
@@ -560,7 +569,7 @@
     rain: { cols: ['#60a5fa', '#38bdf8', '#93c5fd', '#fde047', '#ffffff'], shapes: ['bubble', 'sparkle', 'circle'] },
     ink: { cols: ['#dc2626', '#18181b', '#52525b', '#e11d48', '#a1a1aa'], shapes: ['sakura', 'circle', 'petal'] },
     desert: { cols: ['#f59e0b', '#d97706', '#10b981', '#f43f5e', '#fbbf24'], shapes: ['sparkle', 'petal', 'circle'] },
-    lavender: { cols: ['#a855f7', '#c084fc', '#e9d5ff', '#7c3aed', '#f472b6'], shapes: ['petal', 'sparkle', 'heart'] },
+    lavender: { cols: ['#a855f7', '#c084fc', '#e9d5ff', '#7c3aed', '#b39ddb'], shapes: ['petal', 'sparkle', 'petal'] },
     night: { cols: ['#fbbf24', '#60a5fa', '#fef08a', '#e0e7ff', '#ffffff'], shapes: ['sparkle', 'star', 'circle'] },
     default: { cols: ['#2f7a5b', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6'], shapes: ['sparkle', 'leaf', 'circle'] }
   };
@@ -691,7 +700,7 @@
     sakura: '🌸 滿園春櫻綻放', forest: '🌲 蒼翠森林成蔭', snow: '❄️ 銀裝冰晶雪原', ocean: '🫧 蔚藍珊瑚秘境',
     candy: '🍬 甜蜜甜點工坊', galaxy: '🪐 浩瀚星河長明', matcha: '🍵 宇治茶席飄香', coffee: '☕ 醇香拿鐵滿室',
     sunset: '🏮 暮色天燈祈願', aurora: '🌌 極地光幕璀璨', neon: '⚡ 賽博能量滿載', autumn: '🍁 嵐山金秋似錦',
-    rain: '🏙️ 雨夜萬家燈火', ink: '🖌️ 水墨寒梅生香', desert: '🌵 金沙綠洲繁盛', lavender: '💜 普羅旺斯花海',
+    rain: '🏙️ 雨夜萬家燈火', ink: '🖌️ 水墨寒梅生香', desert: '🌵 金沙綠洲繁盛', lavender: SPIKE + ' 普羅旺斯花海',
     night: '⭐ 璀璨星座連軌', default: '🌱 晨曦花園盛放'
   };
 

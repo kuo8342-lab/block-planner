@@ -5548,10 +5548,19 @@ body.nofx .blk-done-pop {
   };
 
   /* ---------- how finished blocks are counted, per theme ---------- */
+  // a lavender-coloured flower spike; phones and computers from before 2023 cannot draw it (an empty box, always in the text colour), they get a herb
+  const SPIKE = (() => {
+    try {
+      const x = Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true }); x.font = '18px sans-serif'; x.textBaseline = 'top'; x.fillStyle = '#000'; x.fillText('🪻', 1, 2);
+      const d = x.getImageData(0, 0, 24, 24).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40 && Math.abs(d[i + 1] - d[i + 2]) > 24) return '🪻';
+    } catch (e) {}
+    return '🌿';
+  })();
+  window.PACE_SPIKE = SPIKE;
   const UNITS = {
     default: ['🌱', '萌發 {n} 株新芽', '生機'], night: ['⭐', '亮起 {n} 顆星', '亮度'], sakura: ['🌸', '綻放 {n} 朵櫻花', '花開'],
     ocean: ['🫧', '躍動 {n} 顆氣泡', '潛水深度'], matcha: ['🍵', '沏好 {n} 碗抹茶', '茶韻'], neon: ['⚡', '充能 {n} 座晶柱', '能量'],
-    sunset: ['🏮', '升起 {n} 盞天燈', '暮光'], forest: ['🌲', '種下 {n} 棵古樹', '森林覆蓋'], lavender: ['💜', '盛開 {n} 穗薰衣草', '花香'],
+    sunset: ['🏮', '升起 {n} 盞天燈', '暮光'], forest: ['🌲', '種下 {n} 棵古樹', '森林覆蓋'], lavender: [SPIKE, '盛開 {n} 穗薰衣草', '花香'],
     aurora: ['🌌', '舞動 {n} 道極光', '極光強度'], snow: ['❄️', '凝結 {n} 朵冰晶', '積雪'], coffee: ['☕', '拉花 {n} 杯拿鐵', '醇香'],
     desert: ['🌵', '盛放 {n} 株仙人掌', '綠洲'], candy: ['🍬', '珍藏 {n} 顆甜點', '甜度'], galaxy: ['🪐', '探索 {n} 顆行星', '航行距離'],
     autumn: ['🍁', '染紅 {n} 片秋楓', '秋意'], rain: ['🏙️', '點亮 {n} 扇夜窗', '萬家燈火'], ink: ['🖌️', '題下 {n} 枝寒梅', '墨韻']
@@ -5574,10 +5583,10 @@ body.nofx .blk-done-pop {
     forest: { cols: ['#4ade80', '#22c55e', '#fef08a', '#86efac', '#15803d'], shapes: ['leaf', 'sparkle', 'circle'] },
     snow: { cols: ['#38bdf8', '#7dd3fc', '#ffffff', '#bae6fd', '#0284c7'], shapes: ['snowflake', 'sparkle', 'circle'] },
     ocean: { cols: ['#38bdf8', '#0ea5e9', '#ffffff', '#7dd3fc', '#a5f3fc'], shapes: ['bubble', 'sparkle', 'circle'] },
-    candy: { cols: ['#f472b6', '#c084fc', '#fde047', '#67e8f9', '#fb7185'], shapes: ['heart', 'sparkle', 'circle'] },
+    candy: { cols: ['#f472b6', '#c084fc', '#fde047', '#67e8f9', '#fb7185'], shapes: ['circle', 'sparkle', 'circle'] },
     galaxy: { cols: ['#c084fc', '#818cf8', '#f472b6', '#38bdf8', '#fef08a'], shapes: ['sparkle', 'star', 'circle'] },
     matcha: { cols: ['#84cc16', '#65a30d', '#fef08a', '#d9f99d', '#4d7c0f'], shapes: ['leaf', 'petal', 'circle'] },
-    coffee: { cols: ['#b45309', '#d97706', '#fef3c7', '#78350f', '#fde68a'], shapes: ['heart', 'sparkle', 'circle'] },
+    coffee: { cols: ['#b45309', '#d97706', '#fef3c7', '#78350f', '#fde68a'], shapes: ['circle', 'sparkle', 'circle'] },
     sunset: { cols: ['#fb923c', '#f87171', '#fbbf24', '#f43f5e', '#fda4af'], shapes: ['sparkle', 'petal', 'circle'] },
     aurora: { cols: ['#2dd4bf', '#a78bfa', '#34d399', '#67e8f9', '#c084fc'], shapes: ['sparkle', 'star', 'circle'] },
     neon: { cols: ['#00e5ff', '#ff3d81', '#39ff14', '#ffff00', '#ffffff'], shapes: ['sparkle', 'rect', 'star'] },
@@ -5585,7 +5594,7 @@ body.nofx .blk-done-pop {
     rain: { cols: ['#60a5fa', '#38bdf8', '#93c5fd', '#fde047', '#ffffff'], shapes: ['bubble', 'sparkle', 'circle'] },
     ink: { cols: ['#dc2626', '#18181b', '#52525b', '#e11d48', '#a1a1aa'], shapes: ['sakura', 'circle', 'petal'] },
     desert: { cols: ['#f59e0b', '#d97706', '#10b981', '#f43f5e', '#fbbf24'], shapes: ['sparkle', 'petal', 'circle'] },
-    lavender: { cols: ['#a855f7', '#c084fc', '#e9d5ff', '#7c3aed', '#f472b6'], shapes: ['petal', 'sparkle', 'heart'] },
+    lavender: { cols: ['#a855f7', '#c084fc', '#e9d5ff', '#7c3aed', '#b39ddb'], shapes: ['petal', 'sparkle', 'petal'] },
     night: { cols: ['#fbbf24', '#60a5fa', '#fef08a', '#e0e7ff', '#ffffff'], shapes: ['sparkle', 'star', 'circle'] },
     default: { cols: ['#2f7a5b', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6'], shapes: ['sparkle', 'leaf', 'circle'] }
   };
@@ -5716,7 +5725,7 @@ body.nofx .blk-done-pop {
     sakura: '🌸 滿園春櫻綻放', forest: '🌲 蒼翠森林成蔭', snow: '❄️ 銀裝冰晶雪原', ocean: '🫧 蔚藍珊瑚秘境',
     candy: '🍬 甜蜜甜點工坊', galaxy: '🪐 浩瀚星河長明', matcha: '🍵 宇治茶席飄香', coffee: '☕ 醇香拿鐵滿室',
     sunset: '🏮 暮色天燈祈願', aurora: '🌌 極地光幕璀璨', neon: '⚡ 賽博能量滿載', autumn: '🍁 嵐山金秋似錦',
-    rain: '🏙️ 雨夜萬家燈火', ink: '🖌️ 水墨寒梅生香', desert: '🌵 金沙綠洲繁盛', lavender: '💜 普羅旺斯花海',
+    rain: '🏙️ 雨夜萬家燈火', ink: '🖌️ 水墨寒梅生香', desert: '🌵 金沙綠洲繁盛', lavender: SPIKE + ' 普羅旺斯花海',
     night: '⭐ 璀璨星座連軌', default: '🌱 晨曦花園盛放'
   };
 
@@ -9046,7 +9055,7 @@ body.nofx .blk-done-pop {
     { id: 'maple', name: '楓葉島', icon: '🍁', grass: ['#c9c56a', '#8a9a3e'], leaf: ['#d9482b', '#f08a3c', '#f6c453'], bloom: ['#ffd166', '#f08a3c', '#fff3c4'], sky: ['#3b2a5e', '#b0577a', '#ffb36b'] },
     { id: 'snow', name: '雪松島', icon: '❄️', grass: ['#f2f8ff', '#b9cde6'], leaf: ['#2f6f6a', '#4b9a8f', '#e9f4ff'], bloom: ['#bfe3ff', '#ffffff', '#9ad0ff'], sky: ['#16224f', '#3f5fa8', '#b9c8f0'] },
     { id: 'tropic', name: '熱帶島', icon: '🏝️', grass: ['#9be07a', '#3fae6a'], leaf: ['#1f9d6b', '#38c48a', '#9af0b8'], bloom: ['#ff6b6b', '#ffd166', '#ff9f1c'], sky: ['#1d3b7a', '#3aa0c8', '#ffd08a'] },
-    { id: 'lavender', name: '薰衣草島', icon: '💜', grass: ['#a9d98f', '#5fa06a'], leaf: ['#7a5cc8', '#9d84e0', '#cdbdf5'], bloom: ['#b39ddb', '#ffffff', '#e1bee7'], sky: ['#2a2468', '#7d62c0', '#f5b6c8'] }
+    { id: 'lavender', name: '薰衣草島', icon: window.PACE_SPIKE || '🌿', grass: ['#a9d98f', '#5fa06a'], leaf: ['#7a5cc8', '#9d84e0', '#cdbdf5'], bloom: ['#b39ddb', '#ffffff', '#e1bee7'], sky: ['#2a2468', '#7d62c0', '#f5b6c8'] }
   ];
   // the 24 things, in the order they appear. [kind, dx, dy, scale, 名稱]; dx/dy are measured from the middle of the island
   const THINGS = [
@@ -10456,6 +10465,9 @@ SOFTWARE.
 
   /* ================= 滑鼠 ================= */
   let mc = null, mctx = null, mraf = 0, mx = 0, my = 0, mt = 0, lx = null, ly = null, trail = [], bits = [], chains = null;
+  // pictures are drawn once and then only stamped: drawing an emoji at a new size, or a new gradient, for every dot of every frame was what stuttered
+  const stamps = new Map();
+  const stamp = (key, size, draw) => { let cv = stamps.get(key); if (!cv) { if (stamps.size > 12) stamps.clear(); cv = document.createElement('canvas'); cv.width = cv.height = size; draw(cv.getContext('2d'), size); stamps.set(key, cv); } return cv; };
   const mouseFrame = now => {
     mraf = 0;
     const dpr = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight, k = now3(now);
@@ -10464,10 +10476,9 @@ SOFTWARE.
     let alive = false;
     if (pick.mouse === 'glow') {
       trail = trail.filter(p => now - p.t < 520); alive = trail.length > 0;
+      const core = k.dark ? k.a : k.b, soft = stamp('glow' + core + k.a, 128, (x, z) => { const g = x.createRadialGradient(z / 2, z / 2, 0, z / 2, z / 2, z / 2); g.addColorStop(0, css3(core, .34)); g.addColorStop(.45, css3(core, .16)); g.addColorStop(1, css3(k.a, 0)); x.fillStyle = g; x.fillRect(0, 0, z, z); });
       for (let i = trail.length - 1; i >= 0; i--) {
-        const p = trail[i], life = 1 - (now - p.t) / 520, r = 10 + 30 * life, g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, css3(k.dark ? k.a : k.b, .34 * life)); g.addColorStop(.45, css3(k.dark ? k.a : k.b, .16 * life)); g.addColorStop(1, css3(k.a, 0));
-        c.fillStyle = g; c.beginPath(); c.arc(p.x, p.y, r, 0, 6.283); c.fill();
+        const p = trail[i], life = Math.max(0, Math.min(1, 1 - (now - p.t) / 520)), r = 10 + 30 * life; c.globalAlpha = life; c.drawImage(soft, p.x - r, p.y - r, r * 2, r * 2);
       }
     } else if (pick.mouse === 'ribbon') {
       if (!chains) chains = [k.a, k.b, k.c].map((cc, n) => ({ n, pts: Array.from({ length: 22 }, () => ({ x: mx, y: my, vx: 0, vy: 0 })) }));
@@ -10495,12 +10506,12 @@ SOFTWARE.
       for (const b of bits) {
         const p = Math.max(0, (now - b.t) / ms);
         if (pick.mouse === 'pixel') { const s = 15 * (1 - p * .55); c.fillStyle = css3([k.a, k.b, k.c][b.n % 3], .55 * (1 - p)); c.beginPath(); c.roundRect ? c.roundRect(b.x - s / 2, b.y - s / 2, s, s, 4) : c.rect(b.x - s / 2, b.y - s / 2, s, s); c.fill(); }
-        else { c.save(); c.globalAlpha = 1 - p * p; c.translate(b.x + Math.sin(p * 5 + b.n) * 12, b.y + p * 46); c.rotate(Math.sin(b.n) * .6 + p * 1.6); c.font = (19 - p * 7) + 'px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.s, 0, 0); c.restore(); }
+        else { const pic = stamp('pic' + b.s + k.a, 64, (x, z) => { x.fillStyle = css3(k.a, 1); x.font = '44px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(b.s, z / 2, z / 2 + 2); }), z = (19 - p * 7) * 64 / 44; c.save(); c.globalAlpha = 1 - p * p; c.translate(b.x + Math.sin(p * 5 + b.n) * 12, b.y + p * 46); c.rotate(Math.sin(b.n) * .6 + p * 1.6); c.drawImage(pic, -z / 2, -z / 2, z, z); c.restore(); }
       }
     }
-    if (alive) mraf = requestAnimationFrame(mouseFrame); else { mc.remove(); mc = null; }
+    if (alive) mraf = requestAnimationFrame(mouseFrame); else { mc.hidden = true; mc.style.display = 'none'; }
   };
-  const mouseStart = () => { if (!mc) { mc = Object.assign(document.createElement('canvas'), { id: 'bitsMouse' }); mc.setAttribute('aria-hidden', 'true'); document.body.append(mc); mctx = mc.getContext('2d'); } if (!mraf) mraf = requestAnimationFrame(mouseFrame); };
+  const mouseStart = () => { if (!mc) { mc = Object.assign(document.createElement('canvas'), { id: 'bitsMouse' }); mc.setAttribute('aria-hidden', 'true'); document.body.append(mc); mctx = mc.getContext('2d'); } if (mc.hidden) { mc.hidden = false; mc.style.display = ''; } if (!mraf) mraf = requestAnimationFrame(mouseFrame); };
   let count = 0;
   document.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse') return;
@@ -10595,11 +10606,12 @@ SOFTWARE.
     }
   };
   if (typeof drawBg === 'function' && typeof fx !== 'undefined') {
-    const draw0 = drawBg; let broken = false, odd = false;
+    const draw0 = drawBg; let broken = false, odd = false, last = 0, pace = 16, busy = false;
     window.drawBg = function (ctx) {
       if (pick.back === 'theme' || broken) return draw0(ctx);
-      if (pick.back === 'waves' && (odd = !odd)) return;   // slow water: every second frame is enough, and the page stays smooth
-      const now = performance.now(), k = now3(now); near += ((now - mt < 1600 ? 1 : 0) - near) * .06;
+      const now = performance.now(); pace += (Math.min(60, now - last) - pace) * .05; last = now; busy = busy ? pace > 18 : pace > 24;
+      if (pick.back === 'waves' && busy && (odd = !odd)) return;   // every frame; only a computer that cannot keep up gets every second one
+      const k = now3(now); near += ((now - mt < 1600 ? 1 : 0) - near) * .06;
       ctx.clearRect(0, 0, fx.w, fx.h); ctx.globalAlpha = 1;
       try { const t = (now - t0) / 1000; pick.back === 'waves' || pick.back === 'dots' ? BACK[pick.back](ctx, fx.w, fx.h, t, k) : BACK.gl(ctx, fx.w, fx.h, t, k, pick.back); }
       catch (e) { broken = true; console.warn('background', e); }

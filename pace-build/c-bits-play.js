@@ -94,6 +94,9 @@
 
   /* ================= 滑鼠 ================= */
   let mc = null, mctx = null, mraf = 0, mx = 0, my = 0, mt = 0, lx = null, ly = null, trail = [], bits = [], chains = null;
+  // pictures are drawn once and then only stamped: drawing an emoji at a new size, or a new gradient, for every dot of every frame was what stuttered
+  const stamps = new Map();
+  const stamp = (key, size, draw) => { let cv = stamps.get(key); if (!cv) { if (stamps.size > 12) stamps.clear(); cv = document.createElement('canvas'); cv.width = cv.height = size; draw(cv.getContext('2d'), size); stamps.set(key, cv); } return cv; };
   const mouseFrame = now => {
     mraf = 0;
     const dpr = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight, k = now3(now);
@@ -102,10 +105,9 @@
     let alive = false;
     if (pick.mouse === 'glow') {
       trail = trail.filter(p => now - p.t < 520); alive = trail.length > 0;
+      const core = k.dark ? k.a : k.b, soft = stamp('glow' + core + k.a, 128, (x, z) => { const g = x.createRadialGradient(z / 2, z / 2, 0, z / 2, z / 2, z / 2); g.addColorStop(0, css3(core, .34)); g.addColorStop(.45, css3(core, .16)); g.addColorStop(1, css3(k.a, 0)); x.fillStyle = g; x.fillRect(0, 0, z, z); });
       for (let i = trail.length - 1; i >= 0; i--) {
-        const p = trail[i], life = 1 - (now - p.t) / 520, r = 10 + 30 * life, g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, css3(k.dark ? k.a : k.b, .34 * life)); g.addColorStop(.45, css3(k.dark ? k.a : k.b, .16 * life)); g.addColorStop(1, css3(k.a, 0));
-        c.fillStyle = g; c.beginPath(); c.arc(p.x, p.y, r, 0, 6.283); c.fill();
+        const p = trail[i], life = Math.max(0, Math.min(1, 1 - (now - p.t) / 520)), r = 10 + 30 * life; c.globalAlpha = life; c.drawImage(soft, p.x - r, p.y - r, r * 2, r * 2);
       }
     } else if (pick.mouse === 'ribbon') {
       if (!chains) chains = [k.a, k.b, k.c].map((cc, n) => ({ n, pts: Array.from({ length: 22 }, () => ({ x: mx, y: my, vx: 0, vy: 0 })) }));
@@ -133,12 +135,12 @@
       for (const b of bits) {
         const p = Math.max(0, (now - b.t) / ms);
         if (pick.mouse === 'pixel') { const s = 15 * (1 - p * .55); c.fillStyle = css3([k.a, k.b, k.c][b.n % 3], .55 * (1 - p)); c.beginPath(); c.roundRect ? c.roundRect(b.x - s / 2, b.y - s / 2, s, s, 4) : c.rect(b.x - s / 2, b.y - s / 2, s, s); c.fill(); }
-        else { c.save(); c.globalAlpha = 1 - p * p; c.translate(b.x + Math.sin(p * 5 + b.n) * 12, b.y + p * 46); c.rotate(Math.sin(b.n) * .6 + p * 1.6); c.font = (19 - p * 7) + 'px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.s, 0, 0); c.restore(); }
+        else { const pic = stamp('pic' + b.s + k.a, 64, (x, z) => { x.fillStyle = css3(k.a, 1); x.font = '44px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(b.s, z / 2, z / 2 + 2); }), z = (19 - p * 7) * 64 / 44; c.save(); c.globalAlpha = 1 - p * p; c.translate(b.x + Math.sin(p * 5 + b.n) * 12, b.y + p * 46); c.rotate(Math.sin(b.n) * .6 + p * 1.6); c.drawImage(pic, -z / 2, -z / 2, z, z); c.restore(); }
       }
     }
-    if (alive) mraf = requestAnimationFrame(mouseFrame); else { mc.remove(); mc = null; }
+    if (alive) mraf = requestAnimationFrame(mouseFrame); else { mc.hidden = true; mc.style.display = 'none'; }
   };
-  const mouseStart = () => { if (!mc) { mc = Object.assign(document.createElement('canvas'), { id: 'bitsMouse' }); mc.setAttribute('aria-hidden', 'true'); document.body.append(mc); mctx = mc.getContext('2d'); } if (!mraf) mraf = requestAnimationFrame(mouseFrame); };
+  const mouseStart = () => { if (!mc) { mc = Object.assign(document.createElement('canvas'), { id: 'bitsMouse' }); mc.setAttribute('aria-hidden', 'true'); document.body.append(mc); mctx = mc.getContext('2d'); } if (mc.hidden) { mc.hidden = false; mc.style.display = ''; } if (!mraf) mraf = requestAnimationFrame(mouseFrame); };
   let count = 0;
   document.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse') return;
@@ -233,11 +235,12 @@
     }
   };
   if (typeof drawBg === 'function' && typeof fx !== 'undefined') {
-    const draw0 = drawBg; let broken = false, odd = false;
+    const draw0 = drawBg; let broken = false, odd = false, last = 0, pace = 16, busy = false;
     window.drawBg = function (ctx) {
       if (pick.back === 'theme' || broken) return draw0(ctx);
-      if (pick.back === 'waves' && (odd = !odd)) return;   // slow water: every second frame is enough, and the page stays smooth
-      const now = performance.now(), k = now3(now); near += ((now - mt < 1600 ? 1 : 0) - near) * .06;
+      const now = performance.now(); pace += (Math.min(60, now - last) - pace) * .05; last = now; busy = busy ? pace > 18 : pace > 24;
+      if (pick.back === 'waves' && busy && (odd = !odd)) return;   // every frame; only a computer that cannot keep up gets every second one
+      const k = now3(now); near += ((now - mt < 1600 ? 1 : 0) - near) * .06;
       ctx.clearRect(0, 0, fx.w, fx.h); ctx.globalAlpha = 1;
       try { const t = (now - t0) / 1000; pick.back === 'waves' || pick.back === 'dots' ? BACK[pick.back](ctx, fx.w, fx.h, t, k) : BACK.gl(ctx, fx.w, fx.h, t, k, pick.back); }
       catch (e) { broken = true; console.warn('background', e); }
