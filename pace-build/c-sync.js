@@ -96,7 +96,7 @@
     const write = () => {
       clearTimeout(timer); timer = 0;
       const now = Date.now(), pomo = typeof pomoPrefs === 'function' ? pomoPrefs() : null;
-      put({ changed, openUntil: document.hidden ? 0 : now + 150000, pomo }, ['changed', 'openUntil', 'pomo']);
+      put({ changed, openUntil: document.hidden ? 0 : now + 150000, pomo, noteVer: window.PACE_NOTE_VERSION || '' }, ['changed', 'openUntil', 'pomo', 'noteVer']);   // noteVer: an older desktop note updates itself
     };
     const soon = ms => { if (!timer) timer = setTimeout(write, ms); };
     if (!beat) beat = setInterval(() => { if (!document.hidden) write(); }, 60000);

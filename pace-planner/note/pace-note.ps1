@@ -2,7 +2,7 @@
 # 直接讀你的同步帳號（Firebase），顯示今天的行程和這週任務。
 # 更新時機：開啟時、點一下便利貼、每 5 分鐘。不需要開著瀏覽器，也不需要 AI 排程。
 # 連結方式：步調 → 設定 → 同步 → 「連結電腦桌面便利貼」，再點一下這張便利貼。
-param([switch]$Sync, [switch]$Live, [string]$Act, [string]$Snapshot, [string]$FakeNow, [string]$Skin, [string]$DataDir)
+param([switch]$Sync, [switch]$Live, [switch]$Update, [string]$Act, [string]$Snapshot, [string]$FakeNow, [string]$Skin, [string]$DataDir)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -313,6 +313,36 @@ function Do-Act([string]$b64) {
         if ("$($a.op)" -in 'addTask', 'addGoal', 'blockDone', 'stop', 'done', 'finish') { Do-Sync }
     } catch { Act-Result $false "沒有成功：$($_.Exception.Message)" }
 }
+# ---------- updating itself: the website publishes note/version.json with every release ----------
+$updatePath = Join-Path $dir 'update.json'
+$noteFiles = 'pace-note.ps1', 'pace-note.vbs'
+# one short code for both files; line endings do not count (git and the web server may change them)
+function Get-NoteVersion([string]$ps1, [string]$vbs) {
+    $latin = [System.Text.Encoding]::GetEncoding(28591)
+    $text = $latin.GetString([System.IO.File]::ReadAllBytes($ps1)).Replace("`r", '') + [char]0 + $latin.GetString([System.IO.File]::ReadAllBytes($vbs)).Replace("`r", '')
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    (($sha.ComputeHash($latin.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 16)
+}
+function Do-Update {
+    $new = @($noteFiles | ForEach-Object { Join-Path $here ($_ + '.new') })
+    try {
+        $base = if ($env:PACE_NOTE_BASE) { $env:PACE_NOTE_BASE } else { "$appUrl/note/" }
+        $stamp = [DateTime]::UtcNow.Ticks
+        $want = "$((Http "$($base)version.json?t=$stamp" 'GET' $null $null $null).text | ConvertFrom-Json | ForEach-Object { $_.version })"
+        if ($want -notmatch '^[0-9a-f]{16}$') { throw 'no version' }
+        if ($want -eq (Get-NoteVersion (Join-Path $here $noteFiles[0]) (Join-Path $here $noteFiles[1]))) { Write-Json $updatePath @{ state = 'same'; version = $want }; return }
+        $web = New-Object Net.WebClient
+        for ($i = 0; $i -lt 2; $i++) { $web.DownloadFile("$base$($noteFiles[$i])?t=$stamp", $new[$i]) }
+        # only a complete download that matches the published code and is a valid script replaces the running version
+        if ((Get-NoteVersion $new[0] $new[1]) -ne $want) { throw 'files do not match version.json yet' }
+        $errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($new[0], [ref]$null, [ref]$errs)
+        if ($errs.Count) { throw 'the new script does not parse' }
+        for ($i = 0; $i -lt 2; $i++) { Move-Item -Force $new[$i] (Join-Path $here $noteFiles[$i]) }
+        Write-Json $updatePath @{ state = 'updated'; version = $want }
+    } catch { Write-Json $updatePath @{ state = 'failed'; error = "$($_.Exception.Message)" } }
+    finally { Remove-Item -Force -ErrorAction SilentlyContinue $new }
+}
+if ($Update) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Do-Update; return }
 if ($Sync -or $Live -or $Act) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; if ($Act) { Do-Act $Act } elseif ($Sync) { Do-Sync } else { Do-Live }; return }
 
 # ---------- the note ----------
@@ -706,6 +736,47 @@ function Check-Live {
     $every = if ($open) { 10 } else { 60 }
     if (((Get-Date) - $script:lastLive).TotalSeconds -ge $every) { Start-Live }
 }
+# updates: a minute after opening, every hour, and as soon as an open website says it carries another version of the note.
+# Only the installed copy updates itself (a copy run from a project folder never does).
+$launcher = Join-Path $here 'pace-note.vbs'
+$canUpdate = -not $Snapshot -and (Test-Path $launcher) -and ($env:PACE_NOTE_BASE -or $here -ieq (Join-Path $env:LOCALAPPDATA 'PaceNote\app'))
+$myVersion = if ($canUpdate) { Get-NoteVersion $self $launcher } else { '' }
+$script:updWorker = $null; $script:nextUpdate = (Get-Date).AddSeconds(60); $script:updFor = ''; $script:seenVersion = $myVersion; $script:restarting = $false; $script:restartDue = $false
+function Start-Update([string]$for) {
+    if (-not $canUpdate -or $script:updWorker -or $script:restartDue) { return }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'powershell.exe'; $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$self`" -Update" + $(if ($DataDir) { " -DataDir `"$DataDir`"" } else { '' })
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    Remove-Item -Force -ErrorAction SilentlyContinue $updatePath
+    try { $script:updWorker = [System.Diagnostics.Process]::Start($psi); $script:updFor = $for } catch {}
+    $script:nextUpdate = (Get-Date).AddHours(1)
+}
+function Check-Update {
+    if (-not $canUpdate) { return }
+    if ($script:updWorker) {
+        if (-not $script:updWorker.HasExited) { return }
+        $script:updWorker = $null; $r = Read-Json $updatePath; $st = if ($r) { "$($r.state)" } else { 'failed' }
+        if ($st -eq 'updated') { $script:restartDue = $true }
+        elseif ($st -eq 'same') { if ($script:updFor) { $script:seenVersion = $script:updFor } }
+        else { $script:nextUpdate = (Get-Date).AddMinutes(5) }   # offline, or the website is in the middle of a release: try again soon
+        return
+    }
+    if ($script:restartDue) {   # not while you are typing or a button press is still being saved
+        if (-not $ui.AddText.Text -and -not $script:actWorker -and -not $script:worker) { $script:restarting = $true; $win.Close() }
+        return
+    }
+    if ((Get-Date) -ge $script:nextUpdate) { Start-Update ''; return }
+    $l = Read-Json $livePath; $site = if ($l -and $l.d) { "$($l.d.noteVer)" } else { '' }
+    if ($site -and $site -ne $script:seenVersion -and $site -ne $myVersion -and ($script:nextUpdate - (Get-Date)).TotalMinutes -gt 5) { Start-Update $site }
+}
+# 「一直開著」 needs its launcher running to bring the note back: start it again when it is gone (it waits quietly while this note is open)
+$script:nextGuard = (Get-Date).AddSeconds(45)
+function Check-Launcher {
+    if (-not $canUpdate -or (Get-Date) -lt $script:nextGuard -or -not (Test-Path $keepPath)) { return }
+    $script:nextGuard = (Get-Date).AddMinutes(5)
+    $up = @(Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" | Where-Object { "$($_.CommandLine)".IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if (-not $up.Count) { Start-Process wscript.exe ('"' + $launcher + '"') }
+}
 # quick add, ticking a block and the focus buttons write to the account in a hidden worker, one at a time
 $script:actWorker = $null
 function Start-Act($a) {
@@ -838,6 +909,7 @@ $menu.Add_Opened({
 foreach ($entry in @(
         @('立刻同步', { Start-Sync; Render }),
         @('打開步調', { Start-Process $appUrl }),
+        @('檢查更新', { $script:hint = '檢查更新中…'; $script:hintUntil = (Get-Date).AddSeconds(8); Start-Update ''; Render }),
         @('全部展開', { $script:fold = @{ all = $false; next = $false; tasks = $false }; Write-Json $uiPath $script:fold; Apply-Folds $false }),
         @('解除連結（登出便利貼）', { Remove-Item -Force -ErrorAction SilentlyContinue $linkPath, $dataPath, $statusPath, $livePath, $tokenPath; $script:hint = ''; Render }))) {
     $mi = New-Object System.Windows.Controls.MenuItem; $mi.Header = $entry[0]; $mi.Add_Click($entry[1]); [void]$menu.Items.Add($mi)
@@ -860,6 +932,7 @@ $timer.Add_Tick({
         if ($script:worker -and $script:worker.HasExited) { $script:worker = $null; $script:hint = '' }
         if ((Get-Date) -gt $script:hintUntil) { $script:hint = ''; $script:hintUntil = [datetime]::MaxValue }
         if ((Test-Path $keepPath) -and -not (Test-Path $startupLnk)) { Remove-Item -Force -ErrorAction SilentlyContinue $keepPath }   # Startup shortcut deleted by hand: 一直開著 is off
+        Check-Launcher
         $today = (Now).Date
         if ((Test-Path $linkPath) -and (((Get-Date) - $script:lastSync).TotalSeconds -ge $syncEvery -or $today -ne $script:lastDay)) { $script:lastDay = $today; Start-Sync }
         Render
@@ -875,6 +948,7 @@ $fast.Add_Tick({ try {
     if ($script:liveWorker -and $script:liveWorker.HasExited) { $script:liveWorker = $null; $script:focusSig = ''; Render-Focus $script:palette }
     elseif ($script:focusOn) { Render-Focus $script:palette }   # the countdown ticks every second
     Check-Live
+    Check-Update
     $script:fastN++
     if ($script:fastN % 3 -eq 0 -and (-not (Test-Path $linkPath) -or (Read-Json $statusPath).state -eq 'relink')) { if (Try-Link) { Start-Sync; Render } }
 } catch {} })
@@ -882,3 +956,8 @@ $fast.Start()
 if (-not (Test-Path $linkPath)) { [void](Try-Link) }
 if (Test-Path $linkPath) { Start-Sync; Render }
 [void]$win.ShowDialog()
+if ($script:restarting) {   # the new version takes over: free the single-copy lock, open it through its own launcher, and tell the old launcher to stop
+    $script:mutex.ReleaseMutex(); $script:mutex.Dispose()
+    Start-Process wscript.exe ('"' + $launcher + '"')
+    exit 3
+}

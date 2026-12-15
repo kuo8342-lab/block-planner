@@ -355,15 +355,23 @@ rep('</body>', '<script data-pace-ui="c-zen.js">window.PACE_SOUND_BASE = "sounds
 rep('</body>', '<script data-pace-ui="c-rest.js">' + fs.readFileSync(path.join(__dirname, 'c-rest.js'), 'utf8') + '</script>\n</body>');   // rest suggestions
 rep('</body>', '<script data-pace-ui="c-folder.js">' + fs.readFileSync(path.join(__dirname, 'c-folder.js'), 'utf8') + '</script>\n</body>');   // pull A's newest backup file out of a folder
 rep('</body>', '<script data-pace-ui="a-guard.js">' + fs.readFileSync(path.join(__dirname, 'a-guard.js'), 'utf8') + '</script>\n</body>');   // who has to agree, daily question, wrap-up, calibration, cap, code gate
+rep('</body>', '<script data-pace-ui="c-bits.js">' + fs.readFileSync(path.join(__dirname, 'c-bits.js'), 'utf8') + '</script>\n</body>');   // small effects adapted from React Bits
 /* contact address for reports and the privacy policy: pace-build/contact.txt (one line). Without it the report links stay hidden. */
 const contact = (fs.existsSync(path.join(__dirname, 'contact.txt')) ? fs.readFileSync(path.join(__dirname, 'contact.txt'), 'utf8').trim() : '') || process.env.PACE_CONTACT || '';
 if (contact && !/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(contact)) throw new Error('contact.txt is not an email address');
+/* the desktop note's version: same sum as Get-NoteVersion in pace-note.ps1 (line endings do not count) */
+const NOTE_VERSION = (() => { const [a, b] = ['pace-note.ps1', 'pace-note.vbs'].map(f => fs.readFileSync(path.join(__dirname, '../pace-note', f), 'latin1').replace(/\r/g, ''));
+  return require('crypto').createHash('sha256').update(Buffer.from(a + '\0' + b, 'latin1')).digest('hex').slice(0, 16); })();
+rep('<head>', '<head>\n<script>window.PACE_NOTE_VERSION = ' + JSON.stringify(NOTE_VERSION) + ';</script>');
 rep('<head>', '<head>\n<script>window.PACE_CONTACT = ' + JSON.stringify(contact) + ';</script>');
 if (!contact) console.warn('WARNING: no contact email (pace-build/contact.txt): report links are hidden and the privacy page has no address');
 fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'index.html'), s.replace(/\r\n/g, '\n'));
 { const from = path.join(__dirname, '../pace-note'), to = path.join(out, 'note');   // Windows desktop note: installer + the two files it fetches
-  if (fs.existsSync(from)) { fs.mkdirSync(to, { recursive: true }); for (const f of ['setup.cmd', 'setup.ps1', 'pace-note.ps1', 'pace-note.vbs']) fs.copyFileSync(path.join(from, f), path.join(to, f)); } }
+  if (fs.existsSync(from)) { fs.mkdirSync(to, { recursive: true }); for (const f of ['setup.cmd', 'setup.ps1', 'pace-note.ps1', 'pace-note.vbs']) fs.copyFileSync(path.join(from, f), path.join(to, f));
+    fs.writeFileSync(path.join(to, 'version.json'), JSON.stringify({ version: NOTE_VERSION }) + '\n'); } }
+fs.mkdirSync(path.join(out, 'licenses'), { recursive: true });
+fs.copyFileSync(path.join(__dirname, 'react-bits-license.txt'), path.join(out, 'licenses', 'react-bits.txt'));
 { const t = path.join(__dirname, 'privacy.template.html');
   const day = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(path.join(out, 'privacy.html'), fs.readFileSync(t, 'utf8').replace(/\{\{CONTACT\}\}/g, contact || '（聯絡信箱尚未設定）').replace(/\{\{DATE\}\}/g, day)); }
