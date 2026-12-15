@@ -62,6 +62,8 @@ rep('<input type="checkbox" id="prefNight"> 23:00 後每 10 分鐘晚睡警告�
 rep('</body>', '<script data-pace="a-guard.js">window.GUARD_A = true;\n' + read('a-guard.js') + '</script>\n</body>');
 
 /* 6a. the focus timer's card: light panel and this session's timeline */
+rep('</body>', '<script data-pace="c-countdown.js">' + read('c-countdown.js') + '</script>\n</body>');   // countdown days
+rep('</body>', '<script data-pace="c-fields.js">' + read('c-fields.js') + '</script>\n</body>');   // one look for every field
 rep('</body>', '<script data-pace="c-tidy.js">' + read('c-tidy.js') + '</script>\n</body>');   // task cards: details fold away
 rep('</body>', '<script data-pace="c-focus-card.js">' + read('c-focus-card.js') + '</script>\n</body>');
 

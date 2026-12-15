@@ -355,6 +355,8 @@ rep('</body>', '<script data-pace-ui="c-zen.js">window.PACE_SOUND_BASE = "sounds
 rep('</body>', '<script data-pace-ui="c-rest.js">' + fs.readFileSync(path.join(__dirname, 'c-rest.js'), 'utf8') + '</script>\n</body>');   // rest suggestions
 rep('</body>', '<script data-pace-ui="c-folder.js">' + fs.readFileSync(path.join(__dirname, 'c-folder.js'), 'utf8') + '</script>\n</body>');   // pull A's newest backup file out of a folder
 rep('</body>', '<script data-pace-ui="a-guard.js">' + fs.readFileSync(path.join(__dirname, 'a-guard.js'), 'utf8') + '</script>\n</body>');   // who has to agree, daily question, wrap-up, calibration, cap, code gate
+rep('</body>', '<script data-pace-ui="c-countdown.js">' + fs.readFileSync(path.join(__dirname, 'c-countdown.js'), 'utf8') + '</script>\n</body>');   // countdown days
+rep('</body>', '<script data-pace-ui="c-fields.js">' + fs.readFileSync(path.join(__dirname, 'c-fields.js'), 'utf8') + '</script>\n</body>');   // one look for every field
 rep('</body>', '<script data-pace-ui="c-tidy.js">' + fs.readFileSync(path.join(__dirname, 'c-tidy.js'), 'utf8') + '</script>\n</body>');   // task cards: details fold away
 rep('</body>', '<script data-pace-ui="c-sling.js">' + fs.readFileSync(path.join(__dirname, 'c-sling.js'), 'utf8') + '</script>\n</body>');   // group chat: slingshot send button
 rep('</body>', '<script data-pace-ui="c-focus-card.js">' + fs.readFileSync(path.join(__dirname, 'c-focus-card.js'), 'utf8') + '</script>\n</body>');   // the focus timer's card: light panel + this session's timeline

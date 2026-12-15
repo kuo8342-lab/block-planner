@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..
 const rd = f => fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n');
 const [, , from, to] = process.argv; if (!from || !to) throw new Error('usage: patch-live-a.cjs <live.html> <out.html>');
 let s = fs.readFileSync(from, 'utf8'); const before = s.length;
-const FILES = ['c-tidy.js', 'c-focus-card.js', 'c-bits.js', 'c-bits-play.js', 'c-boot-done.js'];
+const FILES = ['c-countdown.js', 'c-fields.js', 'c-tidy.js', 'c-focus-card.js', 'c-bits.js', 'c-bits-play.js', 'c-boot-done.js'];
 for (const f of [...FILES, 'c-boot.js']) { const a = s.indexOf('<script data-pace="' + f + '">'); if (a >= 0) { const z = s.indexOf('</script>\n', a); s = s.slice(0, a) + s.slice(z + 10); } }
 for (const [a, b] of [['family=IBM+Plex+Mono:wght@500;600', 'family=Figtree:wght@400;500;600;700'],
   ['--f-body:Inter,"Noto Sans TC",-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft JhengHei",sans-serif;', '--f-body:Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;'],

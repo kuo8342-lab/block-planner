@@ -10057,6 +10057,194 @@ body.nofx .blk-done-pop {
   try { paintBar(); absorbSoon(); } catch (e) {}
 })();
 </script>
+<script data-pace="c-countdown.js">/* 步調 Pace: countdown days (倒數日). The nearest ones sit beside the timetable's title as small labels, 「學測 38 天」; a tap opens the
+   whole list, where you add, change or delete them. Exams and holidays everybody asks for are one tap away.
+   Kept in config/main.countdowns, so they follow the account like everything else. Used by C and A. */
+(() => {
+  'use strict';
+  const bar = document.querySelector('.calendar-topbar');
+  if (!bar || typeof state === 'undefined' || typeof saveConfig !== 'function') return;
+  const $ = id => document.getElementById(id), tr = (zh, en) => window.paceLang && window.paceLang() === 'en' ? en : zh;
+  // Taiwan, school year 115 (2026-27). Exam days: CEEC's handbook; breaks: the common calendar, schools may differ by a day or two.
+  const READY = [
+    [tr('學測', 'GSAT'), '2027-01-22', '2027-01-24'], [tr('寒假', 'Winter break'), '2027-01-21', '2027-02-10', 1], [tr('下學期開學', 'Spring term starts'), '2027-02-11', '', 1],
+    [tr('暑假', 'Summer break'), '2027-07-01', '', 1], [tr('分科測驗', 'AST'), '2027-07-10', '2027-07-11']];
+  const DATE = /^\d{4}-\d\d-\d\d$/, MAX = 40;
+  const list = () => (Array.isArray(state.config?.countdowns) ? state.config.countdowns : []).filter(c => c && c.id && c.name && DATE.test(c.date));
+  const num = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };   // whole days, so summer time or the hour never shifts a count
+  const today = () => num(ymd(new Date()));
+  function look(c) {   // where a countdown stands: big = the number, unit = the words after it
+    const t = today(), a = num(c.date), z = c.end && DATE.test(c.end) && c.end > c.date ? num(c.end) : a;
+    if (t < a) return { when: 1, left: a - t, big: a - t, unit: tr('天', a - t === 1 ? 'day' : 'days') };
+    if (t > z) return { when: -1, left: t - z, big: t - z, unit: tr('天前', t - z === 1 ? 'day ago' : 'days ago') };
+    if (z === a) return { when: 0, left: 0, big: '', unit: tr('就是今天', 'Today') };
+    return { when: 0, left: 0, big: z - t, unit: z === t ? '' : tr('天後結束', z - t === 1 ? 'day left' : 'days left'), last: z === t };
+  }
+  const words = v => v.last ? tr('最後一天', 'Last day') : (v.big === '' ? '' : v.big + ' ') + v.unit;
+  const day = s => { const [y, m, d] = s.split('-').map(Number), w = new Date(y, m - 1, d).getDay(); return tr((y === new Date().getFullYear() ? '' : y + '年') + m + '月' + d + '日 週' + '日一二三四五六'[w], new Date(y, m - 1, d).toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })); };
+  const sorted = () => list().map(c => ({ c, v: look(c) })).sort((a, b) => (b.v.when >= 0) - (a.v.when >= 0) || (a.v.when >= 0 ? a.c.date.localeCompare(b.c.date) : b.c.date.localeCompare(a.c.date)));
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #cdStrip { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    #cdStrip button { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 190px; min-height: 30px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); color: var(--muted); font: inherit; font-size: 12px; line-height: 1.5; cursor: pointer; white-space: nowrap; transition: border-color .18s ease, color .18s ease; }
+    #cdStrip button:hover { border-color: var(--accent-ink, var(--accent)); color: var(--fg); }
+    #cdStrip .cd-n { overflow: hidden; text-overflow: ellipsis; } #cdStrip b { flex: none; color: var(--fg); font-family: var(--f-mono); font-weight: 600; font-variant-numeric: tabular-nums; }
+    #cdStrip .cd-soon { border-color: transparent; background: var(--accent-soft); } #cdStrip .cd-soon b { color: var(--accent-ink, var(--accent)); }
+    #cdDlg { width: min(480px, calc(100vw - 32px)); }
+    #cdList { display: grid; gap: 6px; } #cdList:empty { display: none; }
+    .cd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 10px 6px 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+    .cd-row.cd-on { border-color: var(--accent-ink, var(--accent)); }
+    .cd-row .cd-what { display: grid; gap: 1px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .cd-what span { overflow-wrap: anywhere; font-weight: 600; } .cd-what:hover span { text-decoration: underline; text-underline-offset: 3px; } .cd-what small { color: var(--muted); font-size: 12px; font-weight: 400; }
+    .cd-left { display: flex; align-items: baseline; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; } .cd-left b { color: var(--accent-ink, var(--accent)); font-family: var(--f-mono); font-size: 27px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; } .cd-left.cd-word { color: var(--accent-ink, var(--accent)); font-size: 14px; font-weight: 600; }
+    .cd-row .cd-del { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 17px; cursor: pointer; } .cd-row .cd-del:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
+    #cdPast summary { padding: 6px 0; color: var(--muted); font-size: 13px; cursor: pointer; } #cdPast > div { display: grid; gap: 6px; } #cdPast .cd-left b { color: var(--muted); font-size: 18px; }
+    #cdReady { display: flex; flex-wrap: wrap; gap: 6px; } #cdReady button { min-height: 34px; padding: 5px 12px; border: 1px dashed var(--line); border-radius: 99px; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; } #cdReady button:hover { border-style: solid; border-color: var(--accent-ink, var(--accent)); }
+    #cdReadyBox { display: grid; gap: 6px; } #cdReadyBox p { margin: 0; color: var(--muted); font-size: 12px; }
+    .cd-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .cd-dates input { width: 100%; min-width: 0; }
+    #cdErr { margin: 0; color: var(--danger, #b3261e); font-size: 13px; } #cdErr:empty { display: none; }
+    @media (max-width: 767px) { #cdStrip { order: 9; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; } #cdStrip::-webkit-scrollbar { display: none; } #cdStrip button { flex: none; min-height: 34px; } }
+    @media (pointer: coarse) { .cd-row .cd-del { width: 44px; height: 44px; } #cdReady button, #cdStrip button { min-height: 40px; } }`;
+  document.body.append(style);
+
+  const strip = document.createElement('div'); strip.id = 'cdStrip'; strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', tr('倒數日', 'Countdowns'));
+  ($('calendarSummary') || bar.lastElementChild).after(strip);
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="cdDlg" aria-labelledby="cdTitle"><form method="dialog" novalidate>
+    <div class="dtitle" id="cdTitle">${tr('倒數日', 'Countdowns')}</div>
+    <div id="cdList"></div><details id="cdPast"><summary></summary><div></div></details>
+    <div id="cdReadyBox"><p>${tr('點一下就加入。寒暑假和開學各校可能差一兩天，加入後可以改。', 'Tap to add. Breaks and term dates vary a little by school; you can change them afterwards.')}</p><div id="cdReady"></div></div>
+    <label>${tr('名稱', 'Name')}<input id="cdName" maxlength="20" autocomplete="off" placeholder="${tr('例如：段考、生日、畢業旅行', 'e.g. midterms, a birthday, a trip')}"></label>
+    <div class="cd-dates"><label>${tr('日期', 'Date')}<input id="cdDate" type="date"></label><label>${tr('結束日（可不填）', 'Ends (optional)')}<input id="cdEnd" type="date"></label></div>
+    <p id="cdErr" role="alert"></p>
+    <div class="actions"><button class="btn" type="button" id="cdCancel" hidden>${tr('取消修改', 'Cancel change')}</button><button class="btn" type="button" id="cdClose">${tr('關閉', 'Close')}</button><button class="btn primary" type="submit" id="cdSave"></button></div></form></dialog>`);
+  const dlg = $('cdDlg'); let editing = null;
+
+  function save(next) {
+    // before the account has loaded there is no config here yet: writing now would replace the stored one
+    if (!state.config && !state.tasksLoaded) { $('cdErr').textContent = tr('資料還在載入，等幾秒再試一次。', 'Still loading your data. Try again in a few seconds.'); return false; }
+    if (!state.config) state.config = { modules: [], fixed: [], special: [] };
+    state.config.countdowns = next; saveConfig(); paint(); return true;
+  }
+  const put = c => { const l = list(); if (!l.some(x => x.id === c.id) && l.length >= MAX) { $('cdErr').textContent = tr('最多 ' + MAX + ' 個，先刪掉幾個再加。', 'Up to ' + MAX + ' countdowns. Delete some first.'); return false; } return save(l.some(x => x.id === c.id) ? l.map(x => x.id === c.id ? c : x) : [...l, c]); };
+  function drop(c) {
+    if (editing === c.id) edit(null);
+    if (save(list().filter(x => x.id !== c.id))) toast(tr(`已刪除倒數日「${c.name}」`, `Deleted “${c.name}”`), () => { if (!list().some(x => x.id === c.id)) save([...list(), c]); });
+  }
+  function edit(c) {
+    editing = c ? c.id : null; $('cdErr').textContent = ''; $('cdName').value = c ? c.name : ''; $('cdDate').value = c ? c.date : ''; $('cdEnd').value = c && c.end || '';
+    $('cdSave').textContent = c ? tr('儲存修改', 'Save change') : tr('加入', 'Add'); $('cdCancel').hidden = !c; paintDlg();
+  }
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function row({ c, v }) {
+    const r = el('div', 'cd-row' + (editing === c.id ? ' cd-on' : '')), what = el('button', 'cd-what'), left = el('div', 'cd-left' + (v.big === '' || v.last ? ' cd-word' : '')), del = el('button', 'cd-del', '×');
+    what.type = del.type = 'button'; what.append(el('span', '', c.name), el('small', '', day(c.date) + (c.end && c.end > c.date ? ' – ' + day(c.end) : ''))); what.title = tr('修改', 'Change'); what.onclick = () => { edit(c); $('cdName').focus(); };
+    if (v.big === '' || v.last) left.textContent = words(v); else left.append(el('b', '', v.big), v.unit);
+    del.setAttribute('aria-label', tr('刪除 ', 'Delete ') + c.name); del.onclick = () => drop(c);
+    r.append(what, left, del); return r;
+  }
+  function paintDlg() {
+    if (!dlg.open) return;
+    const all = sorted(), past = all.filter(x => x.v.when < 0), have = new Set(list().map(c => c.date + c.name)), t = today();
+    $('cdList').replaceChildren(...all.filter(x => x.v.when >= 0).map(row));
+    $('cdPast').hidden = !past.length; $('cdPast').querySelector('summary').textContent = tr(`已經過去的（${past.length}）`, `Past (${past.length})`); $('cdPast').querySelector('div').replaceChildren(...past.map(row));
+    const ready = READY.filter(([n, a, z]) => num(z || a) >= t && !have.has(a + n)).sort((a, b) => a[1].localeCompare(b[1]));
+    $('cdReadyBox').hidden = !ready.length || !!editing;
+    $('cdReady').replaceChildren(...ready.map(([name, date, end]) => { const b = el('button', '', '＋ ' + name + ' ' + Number(date.slice(5, 7)) + '/' + Number(date.slice(8))); b.type = 'button'; b.onclick = () => { $('cdErr').textContent = ''; put({ id: uid(), name, date, ...(end ? { end } : {}) }); }; return b; }));
+  }
+  let shown = '';
+  function paint() {
+    const next = sorted().filter(x => x.v.when >= 0).slice(0, innerWidth < 1400 && innerWidth > 767 ? 2 : 3), key = JSON.stringify([next, today()]);
+    if (key !== shown || !strip.childElementCount) {
+      shown = key;
+      const open = el('button', '', next.length ? '＋' : '＋ ' + tr('倒數日', 'Countdown')); open.setAttribute('aria-label', tr('管理倒數日', 'Manage countdowns'));
+      strip.replaceChildren(...next.map(({ c, v }) => { const b = el('button', v.left <= 7 ? 'cd-soon' : ''); b.append(el('span', 'cd-n', c.name), el('b', '', words(v))); b.title = c.name + ' ' + day(c.date); return b; }), open);
+      strip.querySelectorAll('button').forEach(b => { b.type = 'button'; });
+    }
+    paintDlg();
+  }
+  const show = () => { if (!dlg.open) dlg.showModal(); edit(null); };
+  strip.addEventListener('click', e => { if (e.target.closest('button')) show(); });
+  $('cdClose').onclick = () => dlg.close(); $('cdCancel').onclick = () => edit(null);
+  $('cdDate').addEventListener('change', () => { $('cdEnd').min = $('cdDate').value; });
+  dlg.querySelector('form').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = $('cdName').value.trim(), date = $('cdDate').value, end = $('cdEnd').value, bad = (msg, f) => { $('cdErr').textContent = msg; $(f).focus(); };
+    if (!name) return bad(tr('先寫名稱。', 'Enter a name.'), 'cdName'); if (!DATE.test(date)) return bad(tr('先選日期。', 'Choose a date.'), 'cdDate'); if (end && end < date) return bad(tr('結束日要在日期之後。', 'The end must come after the date.'), 'cdEnd');
+    if (put({ id: editing || uid(), name, date, ...(end > date ? { end } : {}) })) edit(null);
+  });
+
+  // menu entries: the side menu on computers (under 目標), the 更多 page on phones
+  const ICON = '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10M7 21h10M8 3c0 5 8 6 8 9s-8 4-8 9M16 3c0 5-8 6-8 9s8 4 8 9"/></svg>';
+  const entry = cls => { const b = el('button', cls); b.type = 'button'; b.innerHTML = '<span class="pace-icon" aria-hidden="true">' + ICON + '</span><span>' + tr('倒數日', 'Countdowns') + '</span>'; b.onclick = show; return b; };
+  const goals = document.querySelector('.workspace-nav [data-pace-dnav="goals"]'); if (goals) goals.after(entry(goals.className));
+  const more = document.querySelector('.pace-more-grid'); if (more) { const b = entry('pace-more-card'); b.append(el('small', '', tr('學測、寒暑假，還有幾天', 'Days until exams and holidays'))); more.prepend(b); }
+
+  if ($('grid')) new MutationObserver(paint).observe($('grid'), { childList: true });   // the page redraws the timetable whenever its data arrives
+  setInterval(() => { if (!document.hidden) paint(); }, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) paint(); }); addEventListener('resize', paint);
+  window.paceCountdown = { show, list, look }; paint();
+})();
+</script>
+<script data-pace="c-fields.js">/* 步調 Pace: one calm look for every field, after React Bits' CurvedInput (soft focus ring), ScrubField (drag a number sideways) and
+   SpringCheck (a tick that springs in); credit and license: see c-bits.js. Looks, plus dragging on number fields: the fields themselves,
+   their names and what they send are the page's own, so new fields get it without doing anything. Used by C and A. */
+(() => {
+  'use strict';
+  const TEXT = ':is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], #qa), select, textarea)', TICK = 'input[type="checkbox"]:not(.round)', INK = 'var(--accent-ink, var(--accent))';
+  const style = document.createElement('style');
+  style.textContent = `
+    body ${TEXT} { border: 1px solid color-mix(in srgb, var(--fg) 16%, var(--line)); border-radius: 11px; background-color: var(--panel); color: var(--fg); outline: none; transition: border-color .2s ease, box-shadow .25s ease, background-color .2s ease; }
+    body ${TEXT}:hover:not(:disabled, :focus) { border-color: color-mix(in srgb, ${INK} 45%, var(--line)); }
+    body ${TEXT}:focus { border-color: ${INK}; outline: none; box-shadow: 0 0 0 4px color-mix(in srgb, ${INK} 20%, transparent); }
+    body ${TEXT}:disabled { opacity: .55; }
+    :is(dialog, .pace-panel) ${TEXT}:not(.tedit *, .fnote *) { min-height: 44px; padding: 9px 13px; font-size: 15px; } :is(dialog, .pace-panel) textarea:not(.tedit *) { line-height: 1.6; }
+    @media (max-width: 767px) { :is(dialog, .pace-panel) ${TEXT}:not(.tedit *, .fnote *) { font-size: 16px; } }
+    body select:not(#_):not(#_) { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; text-overflow: ellipsis; cursor: pointer; }
+    :is(dialog, .pace-panel) select:not(.tedit *, .fnote *, #_) { padding-right: 34px; } body select option { background: var(--panel); color: var(--fg); }
+    ::-webkit-calendar-picker-indicator { opacity: .55; cursor: pointer; transition: opacity .2s ease; } :hover::-webkit-calendar-picker-indicator { opacity: .9; }
+    @media (hover: hover) { input[type="number"]:not(:focus) { cursor: ew-resize; } } input[type="number"] { touch-action: pan-y; font-variant-numeric: tabular-nums; }
+    body.pf-drag, body.pf-drag * { cursor: ew-resize !important; user-select: none !important; -webkit-user-select: none !important; } input.pf-on { border-color: ${INK} !important; box-shadow: 0 0 0 4px color-mix(in srgb, ${INK} 20%, transparent) !important; }
+
+    body ${TICK}, body input[type="radio"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; border: 1.5px solid color-mix(in srgb, var(--fg) 42%, var(--panel)); border-radius: 7px; background: var(--panel); cursor: pointer; transition: border-color .2s ease; }
+    body input[type="radio"] { border-radius: 50%; } body .rem-tg ${TICK} { width: 14px; height: 14px; border-radius: 5px; }
+    body :is(${TICK}, input[type="radio"]):hover:not(:disabled) { border-color: ${INK}; } body :is(${TICK}, input[type="radio"]):focus-visible { outline: 2px solid ${INK}; outline-offset: 3px; } body :is(${TICK}, input[type="radio"]):disabled { opacity: .5; cursor: default; }
+    dialog input.round[type="checkbox"] { flex: none; box-sizing: border-box; width: 22px; height: 22px; min-height: 0; margin: 0; padding: 0; }
+    ${TICK}::before { content: ''; position: absolute; inset: -1.5px; border-radius: inherit; background: ${INK}; transform: scale(0); transition: transform .16s ease; }
+    ${TICK}::after { content: ''; position: absolute; left: 33%; top: 12%; width: 30%; height: 56%; box-sizing: border-box; border: solid var(--accent-on, #fff); border-width: 0 2px 2px 0; transform: rotate(42deg); clip-path: inset(100% 0 0 0); }
+    .rem-tg ${TICK}::after { border-width: 0 1.6px 1.6px 0; }
+    ${TICK}:checked { border-color: ${INK}; } ${TICK}:checked::before { transform: scale(1); transition: transform .32s cubic-bezier(.34, 1.56, .64, 1); } ${TICK}:checked::after { clip-path: inset(0); transition: clip-path .2s ease .1s; }
+    input[type="radio"]::before { content: ''; position: absolute; inset: 3.5px; border-radius: 50%; background: ${INK}; transform: scale(0); transition: transform .16s ease; } input[type="radio"]:checked { border-color: ${INK}; } input[type="radio"]:checked::before { transform: scale(1); transition: transform .32s cubic-bezier(.34, 1.56, .64, 1); }
+    body.nofx :is(input, select, textarea), body.nofx input::before, body.nofx input::after { transition: none !important; }
+    @media (prefers-reduced-motion: reduce) { input, select, textarea, input::before, input::after { transition: none !important; } }
+    @media (forced-colors: active) { body ${TICK}, body input[type="radio"] { appearance: auto; -webkit-appearance: auto; } ${TICK}::before, ${TICK}::after, input[type="radio"]::before { content: none; } }`;
+  document.body.append(style);
+
+  // drag a number sideways: one step every few pixels; a click or tap still puts the cursor in, and a field you are typing in is left alone
+  const STRIDE = 7; let grip = null;
+  document.addEventListener('pointerdown', e => {
+    const f = e.target; if (e.button || grip || !(f instanceof HTMLInputElement) || f.type !== 'number' || f.disabled || f.readOnly || f === document.activeElement) return;
+    const step = Number(f.step) > 0 ? Number(f.step) : 1; if (f.offsetWidth - e.offsetX < 24 && e.pointerType === 'mouse') return;   // the little arrows
+    grip = { f, id: e.pointerId, x: e.clientX, y: e.clientY, from: Number(f.value) || 0, was: f.value, step, moved: false };
+    if (e.pointerType === 'mouse') e.preventDefault();   // the cursor is placed on release, once it is clear this was not a drag
+  });
+  document.addEventListener('pointermove', e => {
+    if (!grip || e.pointerId !== grip.id) return;
+    const dx = e.clientX - grip.x, f = grip.f;
+    if (!grip.moved) { if (Math.abs(dx) < 5 || Math.abs(dx) < Math.abs(e.clientY - grip.y)) return; grip.moved = true; f.classList.add('pf-on'); document.body.classList.add('pf-drag'); try { f.setPointerCapture(e.pointerId); } catch (err) {} }
+    const places = (String(grip.step).split('.')[1] || '').length; let v = grip.from + Math.round(dx / STRIDE) * grip.step;
+    if (f.min !== '') v = Math.max(Number(f.min), v); if (f.max !== '') v = Math.min(Number(f.max), v);
+    const next = v.toFixed(places); if (next !== f.value) { f.value = next; f.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  const end = (e, cancelled) => {
+    if (!grip || e.pointerId !== grip.id) return;
+    const { f, moved, was } = grip; grip = null; f.classList.remove('pf-on'); document.body.classList.remove('pf-drag');
+    if (cancelled) { if (moved && f.value !== was) { f.value = was; f.dispatchEvent(new Event('input', { bubbles: true })); } return; }
+    if (moved) { if (f.value !== was) f.dispatchEvent(new Event('change', { bubbles: true })); addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => removeEventListener('click', stop, true), 60); }
+    else if (e.pointerType === 'mouse') { f.focus(); f.select(); }
+  };
+  const stop = e => { e.preventDefault(); e.stopPropagation(); };
+  document.addEventListener('pointerup', e => end(e, false)); document.addEventListener('pointercancel', e => end(e, true));
+})();
+</script>
 <script data-pace="c-tidy.js">/* 步調 Pace: tidier task cards. A card shows what you need at a glance (title, length, due date, 開始專注); suggested times,
    the reminder switch and delete fold away behind 「⋯」. A reminder that is on stays visible. What you opened stays open while
    the list redraws. Looks only: every control is the page's own. Used by C and A. */
