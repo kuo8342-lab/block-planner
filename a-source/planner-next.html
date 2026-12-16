@@ -10260,6 +10260,7 @@ body.nofx .blk-done-pop {
     .tr-out { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 95; width: min(420px, calc(100vw - 32px)); padding: 18px 16px; transform: translateX(-50%); border: 2px dashed ${INK}; border-radius: 16px; background: var(--panel); color: ${INK}; font-size: 15px; font-weight: 600; text-align: center; box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--fg) 50%, transparent); } @media (max-width: 767px) { .tr-out { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); } }
     #grid .blk.tr-late { outline: 2px solid ${HOT}; outline-offset: -2px; } #grid .blk.tr-late > .tr-flag { position: absolute; right: 4px; bottom: 3px; z-index: 2; padding: 1px 7px; border-radius: 99px; background: ${HOT}; color: #fff; font-size: 11px; font-weight: 600; pointer-events: none; }
     .tr-fixed { display: grid; gap: 4px; } .tr-fixed > div { display: grid; grid-template-columns: 44px 96px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; padding: 3px 4px 3px 10px; border-radius: 9px; background: var(--panel-2); font-size: 13px; } .tr-fixed time { color: var(--muted); font-variant-numeric: tabular-nums; } .tr-fixed span { overflow-wrap: anywhere; } .tr-fixed button { min-height: 30px; padding: 2px 9px; font-size: 12px; }
+    #trShelf { display: grid; gap: 14px; min-width: 0; margin-top: 10px; scroll-margin-top: 12px; } #trShelf > header { display: grid; gap: 3px; padding: 0 4px; } #trShelf > header h2 { margin: 0; font-size: 18px; } #trShelf > header p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; } #trShelf > * { min-width: 0; } #trJump { margin-left: 0; }
     #trPick { width: 100%; }
     .nav-more > summary { padding: 18px 12px 6px; color: var(--muted); font-size: 11px; letter-spacing: .05em; cursor: pointer; } .nav-more > summary:hover { color: var(--fg); } .workspace-nav .nav-main { display: flex; flex-direction: column; gap: 3px; }
     @media (pointer: coarse) { .tr-opts button, .tr-item .tr-opts button { min-height: 44px; } } @media (max-width: 480px) { .tr-item { grid-template-columns: minmax(0, 1fr); } .tr-steps li { font-size: 11px; } }`;
@@ -10543,9 +10544,21 @@ body.nofx .blk-done-pop {
     if (hint?.classList.contains('hint')) { hint.textContent = tr('每週固定的事（上課、補習、社團…），排其他事的時候會自動避開。只想取消這一週，就點時間表上的那一格。', 'Things at the same time every week (school, classes, clubs). Everything else is planned around them. To skip one week only, tap it in the timetable.'); } box.append(h, ...(hint ? [hint] : []), all2, ...(trash ? [trash] : [])); blocks.after(box); let key = '';
     const paintF = () => {
       const l = [...(state.config?.fixed || [])].sort((a, b) => a.day - b.day || a.start.localeCompare(b.start)), k = JSON.stringify(l); if (k === key) return; key = k; sumF.textContent = tr(`看全部（${l.length}）`, `See all (${l.length})`); all2.hidden = !l.length;
-      list.replaceChildren(...l.map(f => { const r = el('div'); r.append(el('b', '', WD(f.day)), el('time', '', f.start + '–' + f.end), el('span', '', f.name)); const b = btn('btn plain', tr('刪除', 'Delete'), () => { fixTarget = f; $('fixDel').click(); const m = $('delFixMsg'); if (m) m.textContent = m.textContent.replace('設定 → 固定行程', '方塊 → 固定行程'); }); b.setAttribute('aria-label', tr('刪除 ', 'Delete ') + f.name); r.append(f.cat === 'school' ? el('i') : b); return r; }));
+      list.replaceChildren(...l.map(f => { const r = el('div'); r.append(el('b', '', WD(f.day)), el('time', '', f.start + '–' + f.end), el('span', '', f.name)); const b = btn('btn plain', tr('刪除', 'Delete'), () => { fixTarget = f; $('fixDel').click(); const m = $('delFixMsg'); if (m) m.textContent = m.textContent.replace('設定 → 固定行程', '任務 → 固定行程'); }); b.setAttribute('aria-label', tr('刪除 ', 'Delete ') + f.name); r.append(f.cat === 'school' ? el('i') : b); return r; }));
     };
     if ($('grid')) new MutationObserver(paintF).observe($('grid'), { childList: true }); paintF();
+  }
+
+  /* ---------- tasks and blocks on one page: done once on top, used again and again below ---------- */
+  const page = $('paceTasksPanel'), old2 = $('paceBlocksPanel');
+  if (page && old2 && blocks) {
+    const shelf = el('section'), hd = el('header'), go2 = () => { shelf.scrollIntoView({ block: 'start', behavior: document.body.classList.contains('nofx') || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }; shelf.id = 'trShelf'; shelf.setAttribute('aria-labelledby', 'trShelfT');
+    const t2 = el('h2', '', tr('可以重複用的', 'Used again and again')); t2.id = 'trShelfT'; hd.append(t2, el('p', '', tr('常做的事做成方塊，想用幾次就拖幾次進時間表。上面的任務做完就會消失，方塊不會。', 'Make blocks of things you do often and drag them into the timetable as many times as you like. A task above goes away when it is done; a block stays.')));
+    shelf.append(hd, ...[old2.querySelector('.pace-category-filters'), blocks, $('trFixed')].filter(Boolean)); page.append(shelf); old2.querySelector('.pace-page-hint')?.remove();
+    const jump = btn('btn', tr('方塊 ↓', 'Blocks ↓'), go2); jump.id = 'trJump'; h2.append(jump);
+    document.querySelectorAll('[data-pace-nav="blocks"], [data-pace-dnav="blocks"]').forEach(b => b.remove());
+    // anything that still asks for the old page lands on the blocks here
+    const redirect = () => { if (document.body.dataset.paceView === 'blocks') { window.paceUI?.showView('tasks', { silent: true }); requestAnimationFrame(go2); } }; new MutationObserver(redirect).observe(document.body, { attributes: true, attributeFilter: ['data-pace-view'] }); redirect();
   }
 
   /* ---------- the side menu, in the order you use it ---------- */

@@ -1,10 +1,13 @@
 {
+ "任務和方塊併成一頁": "Tasks and blocks on one page",
+ "上面是四象限的任務，做完就消失；下面是可以重複用的方塊和固定行程。兩邊都能拖進時間表，選單也少一項。": "On top, tasks in four parts, gone when done. Below, blocks you use again and again, and fixed items. Drag either into the timetable; the menu has one entry less.",
+
  "加行程時，先看到影響": "See the effect before you add",
  "新增一件事會出現一張卡片：點一下放在哪一格、拉一下期限和時間，馬上告訴你到期前還剩多少空檔、會換掉什麼、那天還剩多少休息。點時間表空白處也能用。": "Adding something opens a card: slide how soon and how long, and it shows at once how much free time is left, what it replaces and how much rest that day keeps. It also works from an empty spot in the timetable.",
  "任務變成四象限": "Tasks in four parts",
  "所有任務都在「任務」頁，分成四格：又急又重要、重要不急、急但不重要、不急也不重要，每格最急的在最上面。可以直接拖到別格，也能拖進時間表；排得不合理（例如比期限還晚）會標紅。": "Every task is on the Tasks page in four parts: urgent and important, important, urgent, neither, with the most urgent at the top of each. Drag one to another part, or into the timetable. Anything that cannot work, such as a time after its date, turns red.",
  "選單重新分類": "A tidier menu",
- "左邊選單照使用順序排：今天、規劃、回顧；比較少用的收進「其他」。固定行程從設定搬到「方塊」。": "The side menu now follows how you use it: today, plan, look back. The rest is under More. Fixed items moved from Settings to Blocks.",
+ "左邊選單照使用順序排：今天、規劃、回顧；比較少用的收進「其他」。固定行程從設定搬到「任務」頁下面。": "The side menu now follows how you use it: today, plan, look back. The rest is under More. Fixed items moved from Settings to the lower half of Tasks.",
  "輸入框換新": "Nicer fields",
  "點進輸入框會亮起柔和的光圈，勾選會彈一下。數字框可以按住左右拖曳來調整，也可以照樣打字。": "Fields glow softly when you type in them and ticks spring in. Hold a number and drag sideways to change it; typing works as before.",
  "倒數日": "Countdowns",
@@ -1171,7 +1174,7 @@
  "音量": "Volume",
  "讀書時的背景聲。前三種一開始就有，其他的升等就會解鎖。": "Background sound for studying. The first three are free; the rest unlock as you level up.",
  "開始專注時自動播放（播你上次選的那一種，專注結束就停）": "Play automatically when I start focusing (your last sound; stops when the focus ends)",
- "這是「方塊」頁（選單裡每一項都有自己的頁面）。常做的事做成方塊，按住拖一下，畫面會自動回到時間表讓你放下（手機要先按住一下再拖）。點方塊可以改名、刪除，或直接選時間排進去。": "This is the Blocks page (every menu entry has its own page). Turn things you do often into blocks; start dragging one and the timetable comes back so you can drop it (on a phone, hold first). Tap a block to rename, delete or schedule it.",
+ "方塊在「任務」頁的下半部。常做的事做成方塊，按住拖一下，畫面會自動回到時間表讓你放下（手機要先按住一下再拖）。點方塊可以改名、刪除，或直接選時間排進去。": "Blocks are in the lower half of the Tasks page. Turn things you do often into blocks; start dragging one and the timetable comes back so you can drop it (on a phone, hold first). Tap a block to rename, delete or schedule it.",
  "幫你挑「現在最該做的一件事」。按「開始專注」就開始番茄鐘，可以暫停；累了按「⚡ 腦袋累了」，會改推薦輕鬆的事。用過環境音的話，開始專注時會自動播你上次選的那一種。": "Picks the one thing to do now. Start focus runs the timer, and you can pause it; tap “Brain is tired” for something lighter. If you have used a focus sound, starting to focus plays the last one you chose.",
  "版面整理過了": "A tidier layout",
  "這次把畫面整理得更清楚，東西都還在，只是各自有了自己的頁面。接下來帶你看新的位置。": "The screens are tidier now. Everything is still here; each part just has a page of its own. Here is where things went.",
