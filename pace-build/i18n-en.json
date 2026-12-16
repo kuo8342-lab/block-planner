@@ -1,4 +1,10 @@
 {
+ "加行程時，先看到影響": "See the effect before you add",
+ "新增一件事會出現一張卡片：點一下放在哪一格、拉一下期限和時間，馬上告訴你到期前還剩多少空檔、會換掉什麼、那天還剩多少休息。點時間表空白處也能用。": "Adding something opens a card: slide how soon and how long, and it shows at once how much free time is left, what it replaces and how much rest that day keeps. It also works from an empty spot in the timetable.",
+ "任務變成四象限": "Tasks in four parts",
+ "所有任務都在「任務」頁，分成四格：又急又重要、重要不急、急但不重要、不急也不重要，每格最急的在最上面。可以直接拖到別格，也能拖進時間表；排得不合理（例如比期限還晚）會標紅。": "Every task is on the Tasks page in four parts: urgent and important, important, urgent, neither, with the most urgent at the top of each. Drag one to another part, or into the timetable. Anything that cannot work, such as a time after its date, turns red.",
+ "選單重新分類": "A tidier menu",
+ "左邊選單照使用順序排：今天、規劃、回顧；比較少用的收進「其他」。固定行程從設定搬到「方塊」。": "The side menu now follows how you use it: today, plan, look back. The rest is under More. Fixed items moved from Settings to Blocks.",
  "輸入框換新": "Nicer fields",
  "點進輸入框會亮起柔和的光圈，勾選會彈一下。數字框可以按住左右拖曳來調整，也可以照樣打字。": "Fields glow softly when you type in them and ticks spring in. Hold a number and drag sideways to change it; typing works as before.",
  "倒數日": "Countdowns",

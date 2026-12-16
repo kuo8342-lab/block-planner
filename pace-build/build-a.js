@@ -63,6 +63,7 @@ rep('</body>', '<script data-pace="a-guard.js">window.GUARD_A = true;\n' + read(
 
 /* 6a. the focus timer's card: light panel and this session's timeline */
 rep('</body>', '<script data-pace="c-countdown.js">' + read('c-countdown.js') + '</script>\n</body>');   // countdown days
+rep('</body>', '<script data-pace="c-triage.js">' + read('c-triage.js') + '</script>\n</body>');   // how soon / how bad, the add card, menu order
 rep('</body>', '<script data-pace="c-fields.js">' + read('c-fields.js') + '</script>\n</body>');   // one look for every field
 rep('</body>', '<script data-pace="c-tidy.js">' + read('c-tidy.js') + '</script>\n</body>');   // task cards: details fold away
 rep('</body>', '<script data-pace="c-focus-card.js">' + read('c-focus-card.js') + '</script>\n</body>');

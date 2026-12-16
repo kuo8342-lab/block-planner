@@ -330,6 +330,12 @@
     };
     setTimeout(() => look(0), 60);
   }, true);
+  // added through the card (c-triage.js): the plane leaves from its button
+  addEventListener('pace-added', e => {
+    if (!on()) return; const from = document.querySelector('#trAct .primary')?.getBoundingClientRect(), id = e.detail && e.detail.id, box = [...document.querySelectorAll('#tasks .round[data-tdone]')].find(x => x.dataset.tdone === id)?.closest('.task') || [...document.querySelectorAll('#grid .blk')].find(b => state.week.blocks.some(x => x.taskId === id && b.dataset.drag === 'block:' + x.id));
+    const t = box && box.getBoundingClientRect(), seen = t && t.width && t.bottom > 0 && t.top < innerHeight, x = from && from.width ? from.left + from.width / 2 : innerWidth / 2, y = from && from.width ? from.top : innerHeight * .7;
+    plane(x, y, seen ? t.left + Math.min(120, t.width / 2) : innerWidth - 50, seen ? t.top + Math.min(24, t.height / 2) : 40);
+  });
   if (typeof toast === 'function' && $('toast')) {
     const toast0 = toast;
     window.toast = function () { const r = toast0.apply(this, arguments), el = $('toast'); el.classList.remove('bits-fuse'); void el.offsetWidth; el.classList.add('bits-fuse'); return r; };
