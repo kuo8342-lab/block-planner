@@ -107,6 +107,9 @@
     ] },
     { v: '2026-12-17', steps: [
       { el: () => vis('cdStrip', /倒數日|Countdowns/), title: '倒數日有自己的一頁', text: '一圈就是一年，轉動圓環，彗星會跑到你選的日子，中間顯示還有幾天。旁邊的清單每一行都能編輯。' }
+    ] },
+    { v: '2026-12-17b', steps: [
+      { el: () => { const c = $('trNear'); return c && c.getClientRects().length ? c : null; }, title: '幾天內算急，自己決定', text: '任務頁上面可以選 1 到 7 天，預設 3 天。任務打開「⋯」也能按「編輯」，改期限、時間和重要程度。' }
     ] }
   ];
   const LATEST = WHATS_NEW[WHATS_NEW.length - 1].v;

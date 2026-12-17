@@ -10274,7 +10274,8 @@ body.nofx .blk-done-pop {
    urgent (Zhu, Yang & Hsee 2018); large work in pieces with a first step, and a fixed time for it (implementation intentions). When the
    hours do not exist it says so instead of squeezing them in.
    The task list is the four-quadrant chart (Eisenhower matrix): important or not, urgent or not, every open task in it, the most urgent at
-   the top of each part. Whatever is due within two days counts as urgent by itself. Kept on the task: imp 2/1/0, urg, dueTime "HH:MM", first, bring, travel (minutes one way),
+   the top of each part. Whatever is due within a few days counts as urgent by itself: there is no agreed number
+   (Purdue's handout for students says today or tomorrow, most guides give none), so it is the user's to set, config.urgentDays, 3 to begin with. Kept on the task: imp 2/1/0, urg, dueTime "HH:MM", first, bring, travel (minutes one way),
    after (a task id). Pieces of one task: the last carries taskId, the others partOf, so ticking one piece does not finish the task.
    Also puts the side menu in the order it is used: 今天 / 規劃 / 回顧 / 其他. Used by C and A. */
 (() => {
@@ -10289,7 +10290,7 @@ body.nofx .blk-done-pop {
   const days = t => t.due ? Math.round((start0(at(t)) - start0()) / DAY) : null;
   // the four parts of the chart, in the order they deserve attention
   const QUADS = [[1, tr('又急又重要', 'Urgent and important'), tr('馬上做', 'Do it now'), 2, true], [2, tr('重要，不急', 'Important, not urgent'), tr('先排好時間', 'Give it a time'), 2, false], [3, tr('急，但不重要', 'Urgent, not important'), tr('快速做完，或請人幫忙', 'Be quick, or ask for help'), 0, true], [4, tr('不急也不重要', 'Neither'), tr('有空再做，或不做', 'Later, or not at all'), 0, false]];
-  const soon = t => t.due ? days(t) <= 2 : false, quad = t => (soon(t) || t.urg ? 1 : 2) + (imp(t) >= 1 ? 0 : 2);
+  const near = () => { const n = Number(state.config?.urgentDays); return n >= 1 && n <= 7 ? n : 3; }, soon = t => t.due ? days(t) <= near() : false, quad = t => (soon(t) || t.urg ? 1 : 2) + (imp(t) >= 1 ? 0 : 2);
   const lane = quad, LANES = QUADS;
   const imp = t => t.imp ?? 1;
   const when = t => t.due ? +at(t) : Infinity, order = (a, b) => quad(a) - quad(b) || (when(a) - when(b) || 0) || imp(b) - imp(a) || (a.createdAt || '').localeCompare(b.createdAt || '');
@@ -10309,6 +10310,8 @@ body.nofx .blk-done-pop {
     .tr-board { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; } @media (min-width: 1000px) { .tr-board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .tr-quad { --q: ${INK}; display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid color-mix(in srgb, var(--q) 26%, var(--line)); border-radius: 16px; background: color-mix(in srgb, var(--q) 6%, var(--panel)); } .tr-quad.tr-1 { --q: ${HOT}; } .tr-quad.tr-3 { --q: color-mix(in srgb, ${HOT} 45%, var(--muted)); } .tr-quad.tr-4 { --q: var(--muted); } .tr-quad > h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0 2px 2px; font-size: 15.5px; } .tr-quad > h3::before { content: ''; align-self: center; width: 10px; height: 10px; border-radius: 3px; background: var(--q); } .tr-quad > h3 small { color: var(--muted); font-size: 12.5px; font-weight: 400; } .tr-quad > h3 b { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 600; } .tr-quad > p { margin: 2px; color: var(--muted); font-size: 13px; }
     .tr-pad { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: center; } .tr-pad > span { color: var(--muted); font-size: 12px; text-align: center; } .tr-pad > span.tr-y { writing-mode: vertical-rl; letter-spacing: .08em; } .tr-pad button { --q: ${INK}; display: grid; gap: 2px; min-height: 62px; padding: 9px 12px; border: 1.5px solid color-mix(in srgb, var(--q) 30%, var(--line)); border-radius: 13px; background: color-mix(in srgb, var(--q) 6%, var(--panel)); color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: border-color .18s ease, background-color .18s ease; } .tr-pad button b { font-size: 14px; } .tr-pad button small { color: var(--muted); font-size: 12px; } .tr-pad button:hover { border-color: var(--q); } .tr-pad button[data-q="1"] { --q: ${HOT}; } .tr-pad button[data-q="3"] { --q: color-mix(in srgb, ${HOT} 45%, var(--muted)); } .tr-pad button[data-q="4"] { --q: var(--muted); } .tr-pad button[aria-pressed="true"] { border-color: var(--q); background: color-mix(in srgb, var(--q) 22%, var(--panel)); box-shadow: inset 0 0 0 1px var(--q); }
+    .task .tr-edit, .task .tr-set { min-height: 28px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; background: none; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; } .task .tr-set { border-style: dashed; border-color: ${HOT}; } .task .tr-edit:hover, .task .tr-set:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); } .task.td-card:not(.td-open) .tr-edit { display: none; } @media (pointer: coarse) { .task .tr-edit, .task .tr-set { min-height: 44px; } }
+    .tr-rule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; } .pace-panel .tr-rule select { width: auto; min-height: 36px; padding: 4px 32px 4px 12px; font-size: 13.5px; }
     .tr-move { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); } .tr-move > i { display: grid; grid-template-columns: 22px 22px; gap: 3px; } .tr-move button { --q: ${INK}; width: 22px; height: 18px; min-height: 0; padding: 0; border: 1.5px solid color-mix(in srgb, var(--q) 45%, var(--line)); border-radius: 5px; background: transparent; cursor: pointer; } .tr-move button:hover { background: color-mix(in srgb, var(--q) 25%, transparent); } .tr-move button[data-q="1"] { --q: ${HOT}; } .tr-move button[data-q="3"] { --q: color-mix(in srgb, ${HOT} 45%, var(--muted)); } .tr-move button[data-q="4"] { --q: var(--muted); } .tr-move button[aria-pressed="true"] { background: var(--q); } .task.td-card:not(.td-open) .tr-move { display: none; } @media (pointer: coarse) { .tr-move > i { grid-template-columns: 40px 40px; gap: 5px; } .tr-move button { width: 40px; height: 34px; } }
     .task .tr-first { color: var(--muted); }
     #trOpen { margin-left: auto; } .tr-sum { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--fg); font-size: 13.5px; line-height: 1.6; } .card > .tr-sum { margin-bottom: 6px; } .tr-sum.tr-over { background: color-mix(in srgb, ${HOT} 13%, var(--panel)); }
@@ -10341,6 +10344,10 @@ body.nofx .blk-done-pop {
   /* ---------- the list, grouped ---------- */
   const h2 = card.querySelector('h2'), open = btn('btn', tr('整理待辦', 'Sort my list'), () => showList()); open.id = 'trOpen'; if (h2.firstChild?.nodeType === 3) h2.firstChild.data = tr('任務 ', 'Tasks '); h2.append(open); h2.style.cssText += 'display:flex;align-items:center;gap:8px;';
   const sum = el('p', 'tr-sum'); sum.hidden = true; $('tasks').before(sum);
+  // what counts as urgent is a personal line, so it is set here, right above the chart
+  const rule = el('label', 'tr-rule'), many = el('select'); many.id = 'trNear'; many.setAttribute('aria-label', tr('幾天內要好算急', 'Due within how many days is urgent')); for (let i = 1; i <= 7; i++) many.append(new Option(i === 1 ? tr('今天和明天', 'today or tomorrow') : tr(i + ' 天內', i + ' days'), i));
+  rule.append(tr('要好的時間在', 'Due within'), many, tr('就算急', 'counts as urgent')); sum.before(rule);
+  many.onchange = () => { if (!state.config) { many.value = near(); toast(tr('資料還在載入，等幾秒再試一次。', 'Still loading your data. Try again in a few seconds.')); return; } state.config.urgentDays = Number(many.value); saveConfig(); renderTasks(); };
   const live = b => !b.done && !b.failed && !b.skipped, ofTask = (b, id) => b.taskId === id || b.partOf === id;
   const planned = t => state.week.blocks.filter(b => ofTask(b, t.id) && live(b)).reduce((a, b) => a + b.minutes, 0), need = t => Math.max(0, (t.minutes || 30) - planned(t));
   // every open task is in the chart, also the ones that used to wait under 「之後才會出現的任務」
@@ -10362,6 +10369,7 @@ body.nofx .blk-done-pop {
   }
   const toQuad = (t, q) => { const x = QUADS[q - 1]; t.imp = x[3]; if (x[4]) t.urg = true; else delete t.urg; };
   function group() {
+    if (document.activeElement !== many) many.value = near();
     const box = $('tasks'), rows = [...box.querySelectorAll('.task')].map(r => ({ r, t: state.tasks.find(x => x.id === r.querySelector('[data-tdone]')?.dataset.tdone) })).filter(x => x.t).sort((a, b) => order(a.t, b.t)); if (!rows.length) { sum.hidden = true; return; }
     const board = el('div', 'tr-board');
     for (const [q, name, tip] of QUADS) {
@@ -10370,7 +10378,9 @@ body.nofx .blk-done-pop {
         const badge = [...r.querySelectorAll('.badge')].find(b => /^截止|^Due/.test(b.textContent)); if (badge) { badge.textContent = left(t); badge.title = t.due + (t.dueTime ? ' ' + t.dueTime : ''); badge.classList.toggle('hot', days(t) <= 1); }
         const meta = r.querySelector('.meta'), bad = odd(t); if (bad.length) { r.classList.add('tr-odd'); meta.prepend(el('span', 'tr-bad', bad.join(tr('；', '; ')))); } if (t.first) meta.append(el('span', 'tr-first', tr('第一步：', 'First: ') + t.first)); if (t.bring) meta.append(el('span', 'tr-first', tr('要帶：', 'Bring: ') + t.bring));
         const pre = t.after && state.tasks.find(x => x.id === t.after && !x.done); if (pre) meta.append(el('span', 'tr-first', tr('要先完成：', 'After: ') + pre.title));
-        const mv = el('span', 'tr-move', tr('換一格', 'Move')), pad = el('i'); for (const [k, n2] of QUADS) { const b = btn('', '', () => { toQuad(t, k); saveTask(t); renderTasks(); if (quad(t) !== k) toast(tr(`「${t.title}」兩天內就到期，還是算急`, `“${t.title}” is due within two days, so it still counts as urgent`)); }); b.dataset.q = k; b.title = n2; b.setAttribute('aria-label', n2); b.setAttribute('aria-pressed', String(k === q)); pad.append(b); } mv.append(pad); meta.append(mv);
+        if (t.urg && !soon(t)) { const w = btn('tr-set', t.due ? tr(`你標的急，期限還有 ${days(t)} 天`, `Marked urgent by you; due in ${days(t)} days`) : tr('你標的急，訂個期限？', 'Marked urgent by you. Set a date?'), () => showEdit(t)); meta.append(w); }
+        meta.append(btn('tr-edit', tr('編輯', 'Edit'), () => showEdit(t)));
+        const mv = el('span', 'tr-move', tr('換一格', 'Move')), pad = el('i'); for (const [k, n2] of QUADS) { const b = btn('', '', () => { toQuad(t, k); saveTask(t); renderTasks(); if (quad(t) !== k) toast(tr(`「${t.title}」${near()} 天內就到期，還是算急`, `“${t.title}” is due within ${near()} days, so it still counts as urgent`)); }); b.dataset.q = k; b.title = n2; b.setAttribute('aria-label', n2); b.setAttribute('aria-pressed', String(k === q)); pad.append(b); } mv.append(pad); meta.append(mv);
         sec.append(r);
       }
       board.append(sec);
@@ -10405,7 +10415,7 @@ body.nofx .blk-done-pop {
   addEventListener('pointerup', e => {
     if (!carry) return; e.stopImmediatePropagation(); const { t, q } = carry, d = drag; drag = null; endTouch(d); lastDragEnd = Date.now(); letGo(); if (!q || q === quad(t)) return;
     const was = { imp: t.imp, urg: t.urg }; toQuad(t, q); saveTask(t); renderTasks(); const name = QUADS[q - 1][1];
-    toast(quad(t) === q ? tr(`「${t.title}」移到「${name}」`, `“${t.title}” moved to “${name}”`) : tr(`「${t.title}」兩天內就到期，還是算急`, `“${t.title}” is due within two days, so it still counts as urgent`), () => { for (const k of ['imp', 'urg']) if (was[k] === undefined) delete t[k]; else t[k] = was[k]; saveTask(t); renderTasks(); });
+    toast(quad(t) === q ? tr(`「${t.title}」移到「${name}」`, `“${t.title}” moved to “${name}”`) : tr(`「${t.title}」${near()} 天內就到期，還是算急`, `“${t.title}” is due within ${near()} days, so it still counts as urgent`), () => { for (const k of ['imp', 'urg']) if (was[k] === undefined) delete t[k]; else t[k] = was[k]; saveTask(t); renderTasks(); });
   }, true);
   addEventListener('pointercancel', letGo, true);
   const t1 = t => t.due && days(t) <= 1 && at(t) > Date.now();
@@ -10472,7 +10482,7 @@ body.nofx .blk-done-pop {
     const out = [], head = (text2, o) => { const h = el('div', 'tr-head'); h.append(el('span', '', text2)); if (o) h.append(o); return h; };
     const name = el('input', 'tr-name'); name.value = t.title; name.maxLength = 60; name.placeholder = tr('要做什麼？', 'What is it?'); name.setAttribute('aria-label', tr('要做的事', 'What to do')); name.oninput = () => { t.title = name.value; if (t.isNew) t.cat = guessCat(t.title); change(); }; out.push(name);
     // where it belongs in the chart
-    const q0 = el('div', 'tr-q'), pad = el('div', 'tr-pad'), o0 = el('output'), paint0 = () => { const on = t.imp === undefined ? 0 : quad(t); pad.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.q) === on))); o0.textContent = on && soon(t) && !t.urg ? tr('兩天內到期，自動算急', 'Due within two days: urgent') : ''; };
+    const q0 = el('div', 'tr-q'), pad = el('div', 'tr-pad'), o0 = el('output'), paint0 = () => { const on = t.imp === undefined ? 0 : quad(t); pad.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.q) === on))); o0.textContent = on && soon(t) && !t.urg ? tr(`${near()} 天內到期，自動算急`, `Due within ${near()} days: urgent`) : ''; };
     pad.append(el('span'), el('span', '', tr('急', 'Urgent')), el('span', '', tr('不急', 'Not urgent'))); for (const [k, name1, tip] of QUADS) { if (k % 2) pad.append(el('span', 'tr-y', k === 1 ? tr('重要', 'Important') : tr('不重要', 'Not important'))); const b = btn('', '', () => { toQuad(t, k); paint0(); change(); }); b.dataset.q = k; b.append(el('b', '', name1), el('small', '', tip)); pad.append(b); } q0.append(head(tr('放在哪一格？', 'Where does it belong?'), o0), pad); out.push(q0);
     // how soon
     const q1 = el('div', 'tr-q'), o1 = el('output'), date = el('input'), time = el('input'); date.type = 'date'; time.type = 'time'; date.setAttribute('aria-label', tr('確切日期', 'Exact date')); time.setAttribute('aria-label', tr('幾點以前（可不填）', 'By what time (optional)'));
@@ -10539,6 +10549,12 @@ body.nofx .blk-done-pop {
     const put = btn('btn primary', tr('排進時間表', 'Put it in'), () => ready(t, () => { items = [t]; finish({ put: opts[one.pick] || [], slot }); })), keep = btn('btn', tr('只放清單', 'List only'), () => ready(t, () => { items = [t]; finish(null); }));
     act.replaceChildren(btn('btn', tr('取消', 'Cancel'), () => dlg.close()), keep, put); body.replaceChildren(side(fields(t, () => { err(); draw(); })), panel); dlg.classList.add('tr-wide'); draw(); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; if (!s) body.querySelector('.tr-name').focus(); else body.querySelector('.tr-pad button').focus();
   }
+  function showEdit(x) {
+    const t = { ...x, minutes: x.minutes || 30, dueTime: x.dueTime || '', knownDue: true, knownMin: true }; one = { t, pick: 0 }; $('trTitle').textContent = tr('編輯任務', 'Change task'); dlg.querySelector('.tr-steps').hidden = true; err();
+    const panel = el('div', 'tr-panel'), draw = () => { const left2 = need(t), opts = left2 ? choices(t) : []; one.put = opts[0] || []; panel.replaceChildren(el('b', '', planned(t) ? tr(`這週已經排了 ${hours(planned(t))}`, `${hours(planned(t))} already in this week`) : tr('還沒排進時間表', 'Not in the timetable yet')), facts(t, extraTasks(), one.put)); more.hidden = !one.put.length; };
+    const keep = put => ready(t, () => { items = [t]; finish(put ? { put } : null); }), more = btn('btn', tr('儲存並排進時間表', 'Save and put it in'), () => keep(one.put));
+    act.replaceChildren(btn('btn', tr('取消', 'Cancel'), () => { one = null; dlg.close(); }), more, btn('btn primary', tr('儲存', 'Save'), () => keep(null))); body.replaceChildren(side(fields(t, () => { err(); draw(); })), panel); dlg.classList.add('tr-wide'); draw(); if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
+  }
   // quick add: something with its own clock time still goes straight in; anything else opens the card with what you typed filled in
   document.addEventListener('submit', e => { if (e.target.id !== 'quickAdd') return; const v = $('qa').value.trim(); if (!v) return; const q = parseQuick(v); if (!q.title || (q.time != null && !q.before)) return; e.preventDefault(); e.stopImmediatePropagation(); $('qa').value = ''; showOne(v); }, true);
   // an empty spot in the timetable: the ready-made blocks as before, and a way in for something new
@@ -10602,8 +10618,8 @@ body.nofx .blk-done-pop {
       }); }
       saveWeek();
     }
-    const mon = ymd(state.monday), k = items.length, name = items[0].title; items = []; text = ''; step = 0; one = null; render(); dispatchEvent(new CustomEvent('pace-added', { detail: { id: touched[0] } })); dlg.close(); if (n && k > 1) window.paceUI?.showView('calendar');
-    toast(k > 1 ? tr(`整理好了：${k} 件${n ? '，排進 ' + n + ' 格' : ''}`, `Done: ${k} sorted${n ? ', ' + n + ' blocks placed' : ''}`) : n ? tr(`已排進「${name}」`, `Added “${name}”`) : tr(`已放進清單「${name}」`, `On the list: “${name}”`), () => {
+    const mon = ymd(state.monday), k = items.length, name = items[0].title, isOld = !items[0].isNew; items = []; text = ''; step = 0; one = null; render(); dispatchEvent(new CustomEvent('pace-added', { detail: { id: touched[0] } })); dlg.close(); if (n && k > 1) window.paceUI?.showView('calendar');
+    toast(k > 1 ? tr(`整理好了：${k} 件${n ? '，排進 ' + n + ' 格' : ''}`, `Done: ${k} sorted${n ? ', ' + n + ' blocks placed' : ''}`) : n ? tr(`已排進「${name}」`, `Added “${name}”`) : isOld ? tr(`已儲存「${name}」`, `Saved “${name}”`) : tr(`已放進清單「${name}」`, `On the list: “${name}”`), () => {
       for (const id of touched) { const o = was.find(x => x.id === id), i = state.tasks.findIndex(x => x.id === id); if (o) { state.tasks[i] = o; saveTask(o); } else if (i >= 0) { state.tasks.splice(i, 1); if (state.db) queue(() => state.db.doc('tasks/' + id).delete()); } }
       if (n && ymd(state.monday) === mon) { state.week.blocks = before; saveWeek(); } render();
     });

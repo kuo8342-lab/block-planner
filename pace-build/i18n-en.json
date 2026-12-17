@@ -1,4 +1,7 @@
 {
+ "幾天內算急，自己決定": "You decide what is urgent",
+ "任務頁上面可以選 1 到 7 天，預設 3 天。任務打開「⋯」也能按「編輯」，改期限、時間和重要程度。": "Choose 1 to 7 days above the tasks; it starts at 3. Under ⋯ each task now has Edit, to change its date, length and importance.",
+
  "倒數日有自己的一頁": "Countdowns have their own page",
  "一圈就是一年，轉動圓環，彗星會跑到你選的日子，中間顯示還有幾天。旁邊的清單每一行都能編輯。": "One turn of the ring is a year: drag around it and a comet runs to the day you pick, with the days left in the middle. Every row of the list beside it can be changed.",
 
