@@ -93,6 +93,7 @@
      focus timer. While it is fresh the note checks every 10 seconds instead of every minute. */
   const live = (() => {
     let changed = Date.now(), timer = 0, beat = 0, lastRev = 0, adopt = null;
+    const me = Math.random().toString(36).slice(2, 10);   // this open page, so another page or the phone can tell its own timer writes from ours
     const ref = () => fb.fs.doc(fb.fs.collection(fb.db, 'users', user.uid, 'docs'), 'live~state');
     // each writer replaces only its own fields, so the page's heartbeat never undoes a timer the note just changed
     const put = (d, fields) => { if (!fb || !user) return; try { fb.fs.setDoc(ref(), { p: 'live/state', t: Date.now(), del: false, d }, { mergeFields: ['p', 't', 'del', ...fields.map(k => 'd.' + k)] }).catch(() => {}); } catch (e) {} };
@@ -106,9 +107,9 @@
     document.addEventListener('visibilitychange', () => soon(500));
     return {
       touch: () => { changed = Date.now(); soon(1500); },
-      focus: d => { const now = Date.now(); lastRev = now; put({ focus: d, focusBy: 'web', focusRev: now }, ['focus', 'focusBy', 'focusRev']); },
-      // the desktop note started, paused or ended a timer: this page takes it over
-      remote: d => { if (d && d.focusBy === 'note' && Number(d.focusRev) > lastRev) { lastRev = Number(d.focusRev); try { adopt && adopt(d.focus || null); } catch (e) {} } },
+      focus: d => { const now = Date.now(); lastRev = now; put({ focus: d, focusBy: 'web', focusFrom: me, focusRev: now }, ['focus', 'focusBy', 'focusFrom', 'focusRev']); },
+      // the desktop note, the phone or another open page started, paused or ended a timer: this page takes it over
+      remote: d => { if (d && (d.focusBy === 'note' || (d.focusBy === 'web' && d.focusFrom && d.focusFrom !== me)) && Number(d.focusRev) > lastRev) { lastRev = Number(d.focusRev); try { adopt && adopt(d.focus || null); } catch (e) {} } },
       onAdopt: fn => { adopt = fn; }
     };
   })();

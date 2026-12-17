@@ -1,6 +1,6 @@
 <!doctype html><html><head>
 <script>window.PACE_CONTACT = "kuo658975@gmail.com";</script>
-<script>window.PACE_NOTE_VERSION = "4539b190e375cd4f";</script><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><title>步調 Pace</title>
+<script>window.PACE_NOTE_VERSION = "d508f7ec31196b5d";</script><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><title>步調 Pace</title>
 <meta name="description" content="用時間方塊排一週的讀書計畫：拖曳排程、目標拆解、專注計時、週報。不登入的話，資料只存在你的裝置。">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#2f7a5b">
@@ -3449,6 +3449,7 @@ renderFixedTrash();
      focus timer. While it is fresh the note checks every 10 seconds instead of every minute. */
   const live = (() => {
     let changed = Date.now(), timer = 0, beat = 0, lastRev = 0, adopt = null;
+    const me = Math.random().toString(36).slice(2, 10);   // this open page, so another page or the phone can tell its own timer writes from ours
     const ref = () => fb.fs.doc(fb.fs.collection(fb.db, 'users', user.uid, 'docs'), 'live~state');
     // each writer replaces only its own fields, so the page's heartbeat never undoes a timer the note just changed
     const put = (d, fields) => { if (!fb || !user) return; try { fb.fs.setDoc(ref(), { p: 'live/state', t: Date.now(), del: false, d }, { mergeFields: ['p', 't', 'del', ...fields.map(k => 'd.' + k)] }).catch(() => {}); } catch (e) {} };
@@ -3462,9 +3463,9 @@ renderFixedTrash();
     document.addEventListener('visibilitychange', () => soon(500));
     return {
       touch: () => { changed = Date.now(); soon(1500); },
-      focus: d => { const now = Date.now(); lastRev = now; put({ focus: d, focusBy: 'web', focusRev: now }, ['focus', 'focusBy', 'focusRev']); },
-      // the desktop note started, paused or ended a timer: this page takes it over
-      remote: d => { if (d && d.focusBy === 'note' && Number(d.focusRev) > lastRev) { lastRev = Number(d.focusRev); try { adopt && adopt(d.focus || null); } catch (e) {} } },
+      focus: d => { const now = Date.now(); lastRev = now; put({ focus: d, focusBy: 'web', focusFrom: me, focusRev: now }, ['focus', 'focusBy', 'focusFrom', 'focusRev']); },
+      // the desktop note, the phone or another open page started, paused or ended a timer: this page takes it over
+      remote: d => { if (d && (d.focusBy === 'note' || (d.focusBy === 'web' && d.focusFrom && d.focusFrom !== me)) && Number(d.focusRev) > lastRev) { lastRev = Number(d.focusRev); try { adopt && adopt(d.focus || null); } catch (e) {} } },
       onAdopt: fn => { adopt = fn; }
     };
   })();

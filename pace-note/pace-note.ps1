@@ -735,7 +735,8 @@ function Check-Live {
         if ($script:seenChange -eq 0) { $script:seenChange = $ch }
         elseif ($ch -gt $script:seenChange) { $script:seenChange = $ch; Start-Sync }
     }
-    $every = if ($open) { 10 } else { 60 }
+    # 10 s while the website is open or a timer runs (so pause and stop show up quickly), 30 s otherwise so a timer started on the phone appears soon
+    $every = if ($open -or $script:focusOn) { 10 } else { 30 }
     if (((Get-Date) - $script:lastLive).TotalSeconds -ge $every) { Start-Live }
 }
 # updates: a minute after opening, every hour, and as soon as an open website says it carries another version of the note.
