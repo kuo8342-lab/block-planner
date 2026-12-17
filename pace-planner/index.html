@@ -3406,12 +3406,14 @@ renderFixedTrash();
   }
   const signedBefore = () => { try { return localStorage.getItem('pace-sync-on') === '1'; } catch (e) { return false; } };
   const remember = on => { try { on ? localStorage.setItem('pace-sync-on', '1') : localStorage.removeItem('pace-sync-on'); } catch (e) {} };
-  if (signedBefore()) load().catch(() => msg('連不上同步服務，資料先存在這台裝置。'));
+  if (signedBefore()) load().catch(() => { msg('連不上同步服務，資料先存在這台裝置。'); markSynced(); });
 
   /* ---------- sync ---------- */
-  let unsub = null, unhook = null, user = null;
+  let unsub = null, unhook = null, user = null, synced = false;
+  // the cloud copy has arrived (or there is no account): until then the page shows this device's copy, which may be the starter one
+  const markSynced = () => { if (synced) return; synced = true; dispatchEvent(new Event('pace-synced')); };
   const userHooks = [];   // c-group.js listens for sign-in and sign-out
-  window.paceSync = { load: () => load(), fb: () => fb, user: () => user, onUser: f => { userHooks.push(f); if (user) f(user); } };
+  window.paceSync = { ready: () => synced || !signedBefore(), load: () => load(), fb: () => fb, user: () => user, onUser: f => { userHooks.push(f); if (user) f(user); } };
   const idOf = p => p.split('/').join('~');
   function start(u) {
     user = u; remember(true); userHooks.forEach(f => f(u));
@@ -3438,9 +3440,10 @@ renderFixedTrash();
         first = false;
         for (const p of paceStore.paths()) if (!snap.docs.some(d => d.data().p === p)) { const m = paceStore.read(p); if (m.d != null) push(p, m.d, m.t || 1); }
         msg('同步完成，之後的變更會自動同步。');
+        markSynced();
       }
       if (status) status.textContent = snap.metadata.hasPendingWrites ? '同步中…' : '已同步';
-    }, () => msg('同步中斷了，請重新登入。'));
+    }, () => { msg('同步中斷了，請重新登入。'); markSynced(); });
   }
   /* ---------- live/state: tells the desktop sticky note that this page is open and when something changed, plus the running
      focus timer. While it is fresh the note checks every 10 seconds instead of every minute. */
@@ -3468,6 +3471,7 @@ renderFixedTrash();
   window.paceLive = live;
 
   function stop() {
+    markSynced();
     unsub?.(); unhook?.(); unsub = unhook = null; user = null; userHooks.forEach(f => f(null));
     $('syncOut').hidden = false; $('syncInBox').hidden = true;
   }
@@ -12112,6 +12116,8 @@ body.nofx .blk-done-pop {
     [tr('學測', 'GSAT'), '2027-01-22', '2027-01-24'], [tr('寒假', 'Winter break'), '2027-01-21', '2027-02-10', 1], [tr('下學期開學', 'Spring term starts'), '2027-02-11', '', 1],
     [tr('暑假', 'Summer break'), '2027-07-01', '', 1], [tr('分科測驗', 'AST'), '2027-07-10', '2027-07-11']];
   const DATE = /^\d{4}-\d\d-\d\d$/, MAX = 40;
+  // C: until the account's copy arrives the list here may be the starter one, so offer nothing to add (a save now would replace the real list)
+  const waiting = () => !!(window.paceSync && window.paceSync.ready && !window.paceSync.ready());
   const list = () => (Array.isArray(state.config?.countdowns) ? state.config.countdowns : []).filter(c => c && c.id && c.name && DATE.test(c.date));
   const num = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };   // whole days, so summer time or the hour never shifts a count
   const today = () => num(ymd(new Date()));
@@ -12189,7 +12195,7 @@ body.nofx .blk-done-pop {
     if (!state.config) state.config = { modules: [], fixed: [], special: [] };
     state.config.countdowns = next; saveConfig(); paint(); return true;
   }
-  const put = c => { const l = list(); if (!l.some(x => x.id === c.id) && l.length >= MAX) { $('cdErr').textContent = tr('最多 ' + MAX + ' 個，先刪掉幾個再加。', 'Up to ' + MAX + ' countdowns. Delete some first.'); return false; } return save(l.some(x => x.id === c.id) ? l.map(x => x.id === c.id ? c : x) : [...l, c]); };
+  const put = c => { if (waiting()) { $('cdErr').textContent = tr('還在載入你的倒數日，等一下再加。', 'Still loading your countdowns. Try again in a moment.'); return false; } const l = list(); if (!l.some(x => x.id === c.id) && l.length >= MAX) { $('cdErr').textContent = tr('最多 ' + MAX + ' 個，先刪掉幾個再加。', 'Up to ' + MAX + ' countdowns. Delete some first.'); return false; } return save(l.some(x => x.id === c.id) ? l.map(x => x.id === c.id ? c : x) : [...l, c]); };
   function drop(c) {
     if (editing === c.id) edit(null);
     if (save(list().filter(x => x.id !== c.id))) toast(tr(`已刪除倒數日「${c.name}」`, `Deleted “${c.name}”`), () => { if (!list().some(x => x.id === c.id)) save([...list(), c]); });
@@ -12212,7 +12218,7 @@ body.nofx .blk-done-pop {
     $('cdList').replaceChildren(...all.filter(x => x.v.when >= 0).map(row));
     $('cdPast').hidden = !past.length; $('cdPast').querySelector('summary').textContent = tr(`已經過去的（${past.length}）`, `Past (${past.length})`); $('cdPast').querySelector('div').replaceChildren(...past.map(row));
     const ready = READY.filter(([n, a, z]) => num(z || a) >= t && !have.has(a + n)).sort((a, b) => a[1].localeCompare(b[1]));
-    $('cdReadyBox').hidden = !ready.length || !!editing;
+    $('cdReadyBox').hidden = !ready.length || !!editing || waiting();
     $('cdReady').replaceChildren(...ready.map(([name, date, end]) => { const b = el('button', '', '＋ ' + name + ' ' + Number(date.slice(5, 7)) + '/' + Number(date.slice(8))); b.type = 'button'; b.onclick = () => { $('cdErr').textContent = ''; put({ id: uid(), name, date, ...(end ? { end } : {}) }); }; return b; }));
   }
   /* ---------- the page ---------- */
@@ -12264,14 +12270,14 @@ body.nofx .blk-done-pop {
     return { box, go };
   }
   function paintPage() {
-    if (!root) return; const all = sorted(), key = JSON.stringify([all, today()]); if (key === drawn) return; const firstTime = !drawn; drawn = key;
+    if (!root) return; const all = sorted(), wait = waiting(), key = JSON.stringify([all, today(), wait]); if (key === drawn) return; const firstTime = !drawn; drawn = key;
     const ahead = all.filter(x => x.v.when >= 0), past = all.filter(x => x.v.when < 0), head = el('header'), add = el('button', 'btn primary', tr('＋ 新增倒數日', '＋ New countdown')); add.type = 'button'; add.id = 'cdAdd'; add.onclick = () => openForm(null);
-    head.append(el('p', '', ahead.length ? tr(`接下來有 ${ahead.length} 個日子。`, `${ahead.length} days to look forward to.`) : tr('加入學測、寒暑假、段考或生日，看看還有幾天。', 'Add exams, holidays or birthdays and see how many days are left.')), add); root.replaceChildren(head);
+    add.disabled = wait && !ahead.length; head.append(el('p', '', wait && !ahead.length ? tr('正在載入你的倒數日…', 'Loading your countdowns…') : ahead.length ? tr(`接下來有 ${ahead.length} 個日子。`, `${ahead.length} days to look forward to.`) : tr('加入學測、寒暑假、段考或生日，看看還有幾天。', 'Add exams, holidays or birthdays and see how many days are left.')), add); root.replaceChildren(head);
     if (ahead.length) {
       if (!ahead.some(x => x.c.id === sel)) sel = ahead[0].c.id; const stage = el('div', 'cd-stage'), choose = id => { sel = id; dial.pick(id); flow.go(id); }, dial = makeDial(ahead, choose), flow = makeFlow(ahead, choose); stage.append(dial.box, flow.box); root.append(stage);
       if (page.hidden) { dial.pick(sel, true); const ob = new MutationObserver(() => { if (page.hidden) return; ob.disconnect(); if (!stage.isConnected) return; dial.enter(); flow.go(sel); }); ob.observe(page, { attributes: true, attributeFilter: ['hidden'] }); } else { dial.pick(sel, !firstTime); flow.go(sel); }
     }
-    else { const b = el('div', 'cd-blank'), t = today(); for (const [name, date, end] of READY.filter(([, a, z]) => num(z || a) >= t).sort((a, z) => a[1].localeCompare(z[1]))) { const x = el('button'); x.type = 'button'; x.append(el('span', '', '＋ ' + name), el('b', '', num(date) > t ? num(date) - t + tr(' 天', ' days') : '')); x.onclick = () => { if (!put({ id: uid(), name, date, ...(end ? { end } : {}) })) toast($('cdErr').textContent); }; x.className = 'cd-q' + (num(date) - t <= 30 ? 1 : num(date) - t <= 183 ? 2 : 3); b.append(x); } root.append(b); }
+    else if (!wait) { const b = el('div', 'cd-blank'), t = today(); for (const [name, date, end] of READY.filter(([, a, z]) => num(z || a) >= t).sort((a, z) => a[1].localeCompare(z[1]))) { const x = el('button'); x.type = 'button'; x.append(el('span', '', '＋ ' + name), el('b', '', num(date) > t ? num(date) - t + tr(' 天', ' days') : '')); x.onclick = () => { if (!put({ id: uid(), name, date, ...(end ? { end } : {}) })) toast($('cdErr').textContent); }; x.className = 'cd-q' + (num(date) - t <= 30 ? 1 : num(date) - t <= 183 ? 2 : 3); b.append(x); } root.append(b); }
     if (past.length) { const d = el('details'), g = el('div', 'cd-flow'); d.id = 'cdOld'; d.append(el('summary', '', tr(`已經過去的（${past.length}）`, `Past (${past.length})`)), g); g.append(...past.map(x => lineOf(x))); root.append(d); }
   }
   let shown = '';
@@ -12304,6 +12310,7 @@ body.nofx .blk-done-pop {
 
   if ($('grid')) new MutationObserver(paint).observe($('grid'), { childList: true });   // the page redraws the timetable whenever its data arrives
   setInterval(() => { if (!document.hidden) paint(); }, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) paint(); }); addEventListener('resize', paint);
+  addEventListener('pace-synced', paint);
   window.paceCountdown = { show, list, look }; paint();
 })();
 </script>

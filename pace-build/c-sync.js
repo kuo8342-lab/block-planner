@@ -50,12 +50,14 @@
   }
   const signedBefore = () => { try { return localStorage.getItem('pace-sync-on') === '1'; } catch (e) { return false; } };
   const remember = on => { try { on ? localStorage.setItem('pace-sync-on', '1') : localStorage.removeItem('pace-sync-on'); } catch (e) {} };
-  if (signedBefore()) load().catch(() => msg('連不上同步服務，資料先存在這台裝置。'));
+  if (signedBefore()) load().catch(() => { msg('連不上同步服務，資料先存在這台裝置。'); markSynced(); });
 
   /* ---------- sync ---------- */
-  let unsub = null, unhook = null, user = null;
+  let unsub = null, unhook = null, user = null, synced = false;
+  // the cloud copy has arrived (or there is no account): until then the page shows this device's copy, which may be the starter one
+  const markSynced = () => { if (synced) return; synced = true; dispatchEvent(new Event('pace-synced')); };
   const userHooks = [];   // c-group.js listens for sign-in and sign-out
-  window.paceSync = { load: () => load(), fb: () => fb, user: () => user, onUser: f => { userHooks.push(f); if (user) f(user); } };
+  window.paceSync = { ready: () => synced || !signedBefore(), load: () => load(), fb: () => fb, user: () => user, onUser: f => { userHooks.push(f); if (user) f(user); } };
   const idOf = p => p.split('/').join('~');
   function start(u) {
     user = u; remember(true); userHooks.forEach(f => f(u));
@@ -82,9 +84,10 @@
         first = false;
         for (const p of paceStore.paths()) if (!snap.docs.some(d => d.data().p === p)) { const m = paceStore.read(p); if (m.d != null) push(p, m.d, m.t || 1); }
         msg('同步完成，之後的變更會自動同步。');
+        markSynced();
       }
       if (status) status.textContent = snap.metadata.hasPendingWrites ? '同步中…' : '已同步';
-    }, () => msg('同步中斷了，請重新登入。'));
+    }, () => { msg('同步中斷了，請重新登入。'); markSynced(); });
   }
   /* ---------- live/state: tells the desktop sticky note that this page is open and when something changed, plus the running
      focus timer. While it is fresh the note checks every 10 seconds instead of every minute. */
@@ -112,6 +115,7 @@
   window.paceLive = live;
 
   function stop() {
+    markSynced();
     unsub?.(); unhook?.(); unsub = unhook = null; user = null; userHooks.forEach(f => f(null));
     $('syncOut').hidden = false; $('syncInBox').hidden = true;
   }
