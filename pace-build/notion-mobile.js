@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id), mobile=matchMedia('(max-width:767px)');
   const tr=(zh,en)=>window.paceLang?.()==='en'?en:zh;
   const icon=name=>({calendar:'▦',tasks:'☑',blocks:'▥',focus:'◷',more:'•••',goals:'◎',wishes:'☆',groups:'♧',coach:'✦',hours:'◴',settings:'⚙',report:'▤',rewards:'✧'})[name]||'›';
-  const labels={calendar:['時間表','Timetable'],tasks:['任務','Tasks'],blocks:['方塊','Blocks'],focus:['專注','Focus'],more:['更多','More'],goals:['目標','Goals'],wishes:['願望清單','Wishlist'],groups:['共筆群組','Groups'],coach:['AI 與教練','AI & coach'],hours:['本週時數','Weekly hours'],report:['時間報表','Reports'],rewards:['等級與成就','Level & rewards'],settings:['設定','Settings']};
+  const labels={calendar:['時間表','Timetable'],tasks:['任務','Tasks'],blocks:['方塊','Blocks'],focus:['專注','Focus'],more:['更多','More'],goals:['目標','Goals'],wishes:['願望清單','Wishlist'],groups:['共筆群組','Groups'],coach:['AI 與教練','AI & coach'],hours:['本週時數','Weekly hours'],report:['時間報表','Reports'],rewards:['等級與成就','Level & rewards'],countdown:['倒數日','Countdowns'],settings:['設定','Settings']};
   const makeButton=(name,text,fn,cls='btn')=>{const b=document.createElement('button');b.type='button';b.className=cls;b.innerHTML=`<span class="pace-icon" aria-hidden="true">${icon(name)}</span><span>${text}</span>`;b.addEventListener('click',fn);return b;};
   const planner=document.querySelector('.planner'),rail=$('workspaceRail'),main=$('workspaceMain'),top=document.querySelector('.top');
   const baseWidget=setWidget,baseReport=setReport;

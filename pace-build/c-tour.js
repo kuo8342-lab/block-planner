@@ -104,6 +104,9 @@
     ] },
     { v: '2026-12-16c', steps: [
       { el: () => { const c = $('trJump'); return c && c.getClientRects().length ? c : null; }, title: '任務和方塊併成一頁', text: '上面是四象限的任務，做完就消失；下面是可以重複用的方塊和固定行程。兩邊都能拖進時間表，選單也少一項。' }
+    ] },
+    { v: '2026-12-17', steps: [
+      { el: () => vis('cdStrip', /倒數日|Countdowns/), title: '倒數日有自己的一頁', text: '一圈就是一年，轉動圓環，彗星會跑到你選的日子，中間顯示還有幾天。旁邊的清單每一行都能編輯。' }
     ] }
   ];
   const LATEST = WHATS_NEW[WHATS_NEW.length - 1].v;
